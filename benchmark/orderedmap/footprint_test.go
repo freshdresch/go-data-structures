@@ -66,18 +66,17 @@ func mapsPerSize(size int) int {
 }
 
 func measureFootprint[V any](b *testing.B, spec row, value func(int) V) {
-	dropSharedMap()
-	dropKeys()
+	dropCaches()
 	impl := implementations[V]()[spec.implIndex]
-	maps := make([]orderedMap[V], mapsPerSize(spec.size))
+	subjects := make([]orderedMap[V], mapsPerSize(spec.size))
 
 	var result footprint
 	for b.Loop() {
-		result = takeFootprint(b, impl, maps, spec, value)
+		result = takeFootprint(b, impl, subjects, spec, value)
 	}
 
-	entries := len(maps) * spec.size
-	remaining := len(maps) * (spec.size - deletedOf(spec.size))
+	entries := len(subjects) * spec.size
+	remaining := len(subjects) * (spec.size - deletedOf(spec.size))
 	b.ReportMetric(0, "ns/op")
 	b.ReportMetric(float64(result.full)/float64(entries), "B/key")
 	b.ReportMetric(float64(result.afterDelete)/float64(remaining), "B/key-after-delete")
@@ -101,55 +100,69 @@ func deletedOf(size int) int {
 func takeFootprint[V any](
 	b *testing.B,
 	impl implementation[V],
-	maps []orderedMap[V],
+	subjects []orderedMap[V],
 	spec row,
 	value func(int) V,
 ) footprint {
-	clear(maps)
+	clear(subjects)
 	emptyHeap := heapBytes()
 	emptyCollection := measureCollections(b)
 
-	fillMaps(impl, maps, spec, value)
+	fillMaps(impl, subjects, spec, value)
+	requireLengths(b, subjects, spec.size)
 	var result footprint
 	result.full = heapBytes() - emptyHeap
 	collection := measureCollections(b)
 	result.collection.wall = collection.wall - emptyCollection.wall
 	result.collection.cpu = collection.cpu - emptyCollection.cpu
 
-	deleteMostKeys(maps, spec)
+	deleteMostKeys(subjects, spec)
+	requireLengths(b, subjects, spec.size-deletedOf(spec.size))
 	result.afterDelete = heapBytes() - emptyHeap
-	runtime.KeepAlive(maps)
+	runtime.KeepAlive(subjects)
 	return result
+}
+
+func requireLengths[V any](b *testing.B, subjects []orderedMap[V], length int) {
+	for i, subject := range subjects {
+		require.Equal(b, length, subject.length(), "map %d", i)
+	}
 }
 
 // fillMaps gives every map copies of the keys of its own, so that each implementation pays for
 // the key bytes it keeps alive. The source keys die when it returns.
 func fillMaps[V any](
 	impl implementation[V],
-	maps []orderedMap[V],
+	subjects []orderedMap[V],
 	spec row,
 	value func(int) V,
 ) {
-	keySets := rotation[[]string]{values: rebuildKeys(spec.keys, spec.size)}
-	for i := range maps {
+	batches := rotation[[]string]{values: rebuildKeys(spec.keys, spec.size)}
+	// The values are all made before the first insert. A pointer value made between the inserts
+	// could share a 16-byte block of the allocator with the clone of a key.
+	values := make([]V, len(subjects)*spec.size)
+	for i := range values {
+		values[i] = value(i % spec.size)
+	}
+	for i := range subjects {
 		filled := impl.new()
-		for j, key := range keySets.take() {
-			filled.set(strings.Clone(key), value(j))
+		for j, key := range batches.take() {
+			filled.set(strings.Clone(key), values[i*spec.size+j])
 		}
-		maps[i] = filled
+		subjects[i] = filled
 	}
 }
 
 // deleteMostKeys makes the keys again for the deletes, and they die when it returns.
-func deleteMostKeys[V any](maps []orderedMap[V], spec row) {
-	keySets := rotation[[]string]{values: rebuildKeys(spec.keys, spec.size)}
+func deleteMostKeys[V any](subjects []orderedMap[V], spec row) {
+	batches := rotation[[]string]{values: rebuildKeys(spec.keys, spec.size)}
 	// The keys of some sets come in an order that would delete neighbors first.
 	random := newRandom(5)
-	for _, keys := range keySets.values {
+	for _, keys := range batches.values {
 		shuffle(random, keys)
 	}
-	for _, filled := range maps {
-		for _, key := range keySets.take()[:deletedOf(spec.size)] {
+	for _, filled := range subjects {
+		for _, key := range batches.take()[:deletedOf(spec.size)] {
 			filled.remove(key)
 		}
 	}
@@ -164,9 +177,9 @@ func heapBytes() int64 {
 	return int64(stats.HeapAlloc)
 }
 
-// measureCollections returns the median wall time and the median CPU time of 5 collections.
+// measureCollections returns the median wall time and the median CPU time of 25 collections.
 func measureCollections(b *testing.B) collectionCost {
-	var walls, cpus [5]time.Duration
+	var walls, cpus [25]time.Duration
 	for i := range walls {
 		cpuBefore := collectionCPU(b)
 		start := time.Now()

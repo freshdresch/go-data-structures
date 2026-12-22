@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,10 +15,11 @@ import (
 
 const (
 	keyFileVariable = "ORDEREDMAP_KEYS"
+	seedVariable    = "ORDEREDMAP_SEED"
 
 	tenantCount   = 1000
 	longKeySize   = 300
-	groupSize     = 64
+	groupSize     = 16
 	outlierPeriod = 4
 	longPeriod    = 100
 
@@ -36,6 +38,33 @@ const (
 )
 
 var collections = []string{"orders", "customers", "sessions", "invoices", "events"}
+
+// seedOffset is added to every seed. TestMain sets it before anything draws a random number.
+var seedOffset uint64
+
+func TestMain(m *testing.M) {
+	offset, err := readSeedOffset()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	seedOffset = offset
+	m.Run()
+}
+
+// readSeedOffset returns the integer in the seed variable, or 0 if the variable is not set.
+func readSeedOffset() (uint64, error) {
+	text, isSet := os.LookupEnv(seedVariable)
+	if !isSet {
+		return 0, nil
+	}
+	offset, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must hold an integer: %w", seedVariable, err)
+	}
+	// A negative offset wraps around, which gives another seed like any other offset.
+	return uint64(offset), nil
+}
 
 // keySource returns the next count keys of a key set in a new slice. No two calls return the same
 // key, except for the keys of a file, which start over in a new order after the last line.
@@ -142,7 +171,7 @@ func readKeyFile(tb testing.TB, path string) []string {
 }
 
 func newRandom(seed uint64) *rand.Rand {
-	return rand.New(rand.NewPCG(seed, 0x6f72646572656473))
+	return rand.New(rand.NewPCG(seed+seedOffset, 0x6f72646572656473))
 }
 
 func shuffle[T any](random *rand.Rand, values []T) {
@@ -153,7 +182,7 @@ func shuffle[T any](random *rand.Rand, values []T) {
 
 // copies returns a copy of each key. Lookups and deletes use copies, because a string comparison
 // returns early for equal pointers, which would favor the maps that keep the strings they were
-// given.
+// given. ScanAndDelete is different. It deletes the keys that its scan yields, as a caller would.
 func copies(keys []string) []string {
 	copied := make([]string, len(keys))
 	for i, key := range keys {
@@ -236,15 +265,16 @@ func ascendingKeys() keySource {
 }
 
 // equalHeadKeys gives whole groups on each call, so that a map built from one call has runs of
-// keys whose heads are equal.
+// keys whose heads are equal. A group is smaller than a leaf of buzztree, so most leaves span
+// several groups. A leaf inside one group has distinct heads, so the row is a mixture.
 func equalHeadKeys() keySource {
 	random := newRandom(13)
 	randomBytes := func(length int) string {
-		bytes := make([]byte, length)
-		for i := range bytes {
-			bytes[i] = byte(random.UintN(256))
+		raw := make([]byte, length)
+		for i := range raw {
+			raw[i] = byte(random.UintN(256))
 		}
-		return string(bytes)
+		return string(raw)
 	}
 	groups := distinctKeys(func() string {
 		return randomBytes(5)
@@ -352,20 +382,18 @@ func loadKeys(set keySet, size int) keyData {
 }
 
 // rebuildKeys returns the key sets of count keys that a benchmark builds its maps from in turn. It
-// returns one set if count is large. The keys belong to the caller, and it empties the cache, so
-// that no other keys are live.
+// returns one set if count is large. The keys belong to the caller.
 func rebuildKeys(set keySet, count int) [][]string {
-	dropKeys()
-	keySets := make([][]string, 1)
+	batches := make([][]string, 1)
 	if count <= largestRotatedCount {
-		keySets = make([][]string, rotatedKeySets)
+		batches = make([][]string, rotatedKeySets)
 	}
 
 	source := set.newSource()
-	for i := range keySets {
-		keySets[i] = source(count)
+	for i := range batches {
+		batches[i] = source(count)
 	}
-	return keySets
+	return batches
 }
 
 func dropKeys() {
@@ -374,6 +402,8 @@ func dropKeys() {
 
 func TestEqualHeadKeysFormRuns(t *testing.T) {
 	const groups = 100
+	// A split leaves a leaf of buzztree with this many entries.
+	const halfLeaf = 32
 	keys := equalHeadKeys()(groups * groupSize)
 	slices.Sort(keys)
 
@@ -383,6 +413,10 @@ func TestEqualHeadKeysFormRuns(t *testing.T) {
 		if start > 0 {
 			assert.NotEqual(t, keys[start-1][:5], keys[start][:5], "run at %d", start)
 		}
+	}
+	for start := range len(keys) - halfLeaf + 1 {
+		last := start + halfLeaf - 1
+		require.NotEqual(t, keys[start][:5], keys[last][:5], "leaf at %d is in one group", start)
 	}
 }
 

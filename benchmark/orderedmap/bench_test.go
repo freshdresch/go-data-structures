@@ -20,13 +20,16 @@ const (
 	// short sequence that repeats, and lookups in small maps then look faster than they are.
 	minProbes = 1 << 20
 
-	// Sorted inserts of this many keys fill every leaf of a buzztree with 64 entries per node, so
-	// the next largest key splits a leaf. Other implementations have no edge at this size.
+	// Sorted inserts of this many keys fill the last leaf and the last inner node of a buzztree
+	// with 64 entries per node. The size means nothing special for the other implementations.
 	edgeFullSize = 4096
 
 	// writtenValue marks the entries that a benchmark writes to a map made by build, whose own
 	// values are never negative.
 	writtenValue = -1
+
+	// checkedKeys is how many of the keys that BenchmarkChurn moved it looks up afterwards.
+	checkedKeys = 1000
 )
 
 type row struct {
@@ -97,8 +100,7 @@ func build(impl implementation[int], keys []string) orderedMap[int] {
 	return built
 }
 
-// mapCache holds the map of the last read benchmark. Write benchmarks empty it, so that no other
-// map is live while they run.
+// mapCache holds the map of the last read benchmark.
 var mapCache struct {
 	name   string
 	cached orderedMap[int]
@@ -116,6 +118,14 @@ func sharedMap(spec row) orderedMap[int] {
 
 func dropSharedMap() {
 	mapCache.name, mapCache.cached = "", nil
+}
+
+// dropCaches empties the caches of the map and of the keys. Write benchmarks and
+// BenchmarkFootprint call it before they make their own keys, so that no other map and no other
+// keys are live while they run.
+func dropCaches() {
+	dropSharedMap()
+	dropKeys()
 }
 
 // lastByte makes a benchmark read the contents of a key. The length alone is in the string header,
@@ -323,19 +333,26 @@ func BenchmarkPrefixLen(b *testing.B) {
 	})
 }
 
+type direction int
+
+const (
+	forward direction = iota
+	backward
+)
+
 // measureSeek times a search for a present key followed by a read of up to limit entries.
 func measureSeek(
 	b *testing.B,
 	view sortedView,
 	limit int,
-	backward bool,
+	toward direction,
 	seek func(from string, visit func(string, int) bool),
 ) {
 	order := probeOrder(len(view.keys))
 	want := make([]int, len(order))
 	for i, start := range order {
 		end := min(start+limit, len(view.keys))
-		if backward {
+		if toward == backward {
 			start, end = max(start+1-limit, 0), start+1
 		}
 		want[i] = view.sums[end] - view.sums[start]
@@ -359,7 +376,7 @@ func benchmarkSeek(b *testing.B, limit int) {
 		skipWithout[scanner[int]](b, spec.impl)
 		subject := sharedMap(spec).(scanner[int])
 		view := newSortedView(loadKeys(spec.keys, spec.size).present)
-		measureSeek(b, view, limit, false, subject.seek)
+		measureSeek(b, view, limit, forward, subject.seek)
 	})
 }
 
@@ -376,7 +393,7 @@ func BenchmarkSeekBackward10(b *testing.B) {
 		skipWithout[backwardScanner[int]](b, spec.impl)
 		subject := sharedMap(spec).(backwardScanner[int])
 		view := newSortedView(loadKeys(spec.keys, spec.size).present)
-		measureSeek(b, view, 10, true, subject.seekBackward)
+		measureSeek(b, view, 10, backward, subject.seekBackward)
 	})
 }
 
@@ -453,9 +470,9 @@ func (r *rotation[T]) take() T {
 }
 
 // measureInsert times builds of a map from each of the key sets in turn.
-func measureInsert(b *testing.B, keySets [][]string, fill func([]string) orderedMap[int]) {
-	sets := rotation[[]string]{values: keySets}
-	size := len(keySets[0])
+func measureInsert(b *testing.B, batches [][]string, fill func([]string) orderedMap[int]) {
+	sets := rotation[[]string]{values: batches}
+	size := len(batches[0])
 
 	var subject orderedMap[int]
 	meter := startKeyMeter(b)
@@ -469,7 +486,7 @@ func measureInsert(b *testing.B, keySets [][]string, fill func([]string) ordered
 
 func BenchmarkInsert(b *testing.B) {
 	forEachRow(b, onEveryKeySet, func(b *testing.B, spec row) {
-		dropSharedMap()
+		dropCaches()
 		measureInsert(b, rebuildKeys(spec.keys, spec.size), func(keys []string) orderedMap[int] {
 			return build(spec.impl, keys)
 		})
@@ -477,16 +494,18 @@ func BenchmarkInsert(b *testing.B) {
 }
 
 func sortedRebuildKeys(spec row) [][]string {
-	keySets := rebuildKeys(spec.keys, spec.size)
-	for _, keys := range keySets {
+	batches := rebuildKeys(spec.keys, spec.size)
+	for i, keys := range batches {
 		slices.Sort(keys)
+		// Keys cloned in sorted order have their bytes in memory in the order of their use.
+		batches[i] = copies(keys)
 	}
-	return keySets
+	return batches
 }
 
 func BenchmarkInsertSorted(b *testing.B) {
 	forEachRow(b, onMainKeySets, func(b *testing.B, spec row) {
-		dropSharedMap()
+		dropCaches()
 		measureInsert(b, sortedRebuildKeys(spec), func(keys []string) orderedMap[int] {
 			return build(spec.impl, keys)
 		})
@@ -496,7 +515,7 @@ func BenchmarkInsertSorted(b *testing.B) {
 func BenchmarkLoadSorted(b *testing.B) {
 	forEachRow(b, onMainKeySets, func(b *testing.B, spec row) {
 		skipWithout[sortedLoader[int]](b, spec.impl)
-		dropSharedMap()
+		dropCaches()
 		measureInsert(b, sortedRebuildKeys(spec), func(keys []string) orderedMap[int] {
 			built := spec.impl.new()
 			loader := built.(sortedLoader[int])
@@ -510,7 +529,7 @@ func BenchmarkLoadSorted(b *testing.B) {
 
 func BenchmarkDelete(b *testing.B) {
 	forEachRow(b, onMainKeySetsAtLargestSize, func(b *testing.B, spec row) {
-		dropSharedMap()
+		dropCaches()
 		keys := loadKeys(spec.keys, spec.size).present
 		targets := shuffledCopies(keys)[:len(keys)/2]
 
@@ -547,7 +566,7 @@ func churnKeys(keys []string) []churnKey {
 
 func BenchmarkChurn(b *testing.B) {
 	forEachRow(b, onMainKeySetsAtLargestSize, func(b *testing.B, spec row) {
-		dropSharedMap()
+		dropCaches()
 		data := loadKeys(spec.keys, spec.size)
 		subject := build(spec.impl, data.present)
 		present := churnKeys(data.present)
@@ -567,23 +586,27 @@ func BenchmarkChurn(b *testing.B) {
 		}
 
 		require.Equal(b, len(present), subject.length())
+		// The length stays the same if both the removes and the inserts did nothing.
+		for i := range min(b.N, len(present), checkedKeys) {
+			_, found := subject.get(present[i].remove)
+			require.True(b, found, "inserted key %q", present[i].remove)
+			_, found = subject.get(absent[i].remove)
+			require.False(b, found, "removed key %q", absent[i].remove)
+		}
 	})
 }
 
 func BenchmarkScanAndDelete(b *testing.B) {
 	forEachRow(b, onMainKeySetsAtLargestSize, func(b *testing.B, spec row) {
 		skipWithout[liveScanner](b, spec.impl)
-		dropSharedMap()
+		dropCaches()
 		keys := loadKeys(spec.keys, spec.size).present
-		targets := copies(keys)
-		slices.Sort(targets)
 
 		var subject orderedMap[int]
 		position, read := 0, 0
-		visit := func(string, int) bool {
-			// The scan reads the keys in order, so targets[position] is the key just read.
+		visit := func(key string, _ int) bool {
 			if position%10 == 9 {
-				subject.remove(targets[position])
+				subject.remove(key)
 			}
 			position++
 			return true
@@ -609,7 +632,7 @@ func BenchmarkScanAndDelete(b *testing.B) {
 func BenchmarkScanAndInsert(b *testing.B) {
 	forEachRow(b, onMainKeySetsAtLargestSize, func(b *testing.B, spec row) {
 		skipWithout[liveScanner](b, spec.impl)
-		dropSharedMap()
+		dropCaches()
 		data := loadKeys(spec.keys, spec.size)
 		added := data.absent[:len(data.present)/10]
 
@@ -653,7 +676,7 @@ func benchmarkCloneAndWrite(b *testing.B, keysOf func(keyData) []string, growth 
 				if spec.impl.cloneCopiesAll && spec.size > largestCopiedClone {
 					b.Skipf("%s copies the whole map in a clone", spec.impl.name)
 				}
-				dropSharedMap()
+				dropCaches()
 				data := loadKeys(spec.keys, spec.size)
 				base := build(spec.impl, data.present)
 				candidates := keysOf(data)
@@ -709,7 +732,7 @@ func BenchmarkEdgeChurn(b *testing.B) {
 			edge = "empty"
 		}
 		b.Run("edge="+edge, func(b *testing.B) {
-			dropSharedMap()
+			dropCaches()
 			keys := spec.keys.newSource()(edgeFullSize + 1)
 			slices.Sort(keys)
 			largest := churnKeys(keys[edgeFullSize:])[0]
@@ -722,6 +745,13 @@ func BenchmarkEdgeChurn(b *testing.B) {
 			}
 
 			require.Equal(b, spec.size, subject.length())
+			// The length stays the same if the inserts did nothing.
+			subject.set(largest.insert, 0)
+			_, found := subject.get(largest.remove)
+			require.True(b, found, "inserted key %q", largest.remove)
+			subject.remove(largest.remove)
+			_, found = subject.get(largest.remove)
+			require.False(b, found, "removed key %q", largest.remove)
 		})
 	})
 }

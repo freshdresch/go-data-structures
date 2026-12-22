@@ -181,6 +181,16 @@ func (l *leaf[V]) find(key string) (index int, found bool) {
 	return low, false
 }
 
+// countBelow returns the number of keys in the leaf that are less than key, or at most key if
+// orEqual is set. The leaf must not be empty.
+func (l *leaf[V]) countBelow(key string, orEqual bool) int {
+	count, found := l.find(key)
+	if found && orEqual {
+		count++
+	}
+	return count
+}
+
 // insertAt adds an entry at index. The leaf must have fewer than maxEntries entries.
 func (l *leaf[V]) insertAt(index int, key string, value V) {
 	if len(l.heads) == cap(l.heads) {

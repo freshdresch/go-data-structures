@@ -16,6 +16,8 @@ const (
 	maxClones          = 6
 	maxRetainedStrings = 200
 	checkedPositions   = 100
+	checkedSpans       = 10
+	maxLoopSteps       = 200
 	keysPerGroup       = 64
 	minEqualHeads      = 16
 	largeMapSize       = 5 * maxEntries * maxChildren
@@ -201,6 +203,7 @@ func (c *modelClone[K, V]) check(t *testing.T, maker *keyMaker) {
 
 	smallest, smallestValue, hasSmallest := c.tree.Min()
 	largest, largestValue, hasLargest := c.tree.Max()
+	c.checkRanges(t, maker, sorted)
 	if len(sorted) == 0 {
 		require.False(t, hasSmallest, "Min of an empty map")
 		require.False(t, hasLargest, "Max of an empty map")
@@ -218,6 +221,49 @@ func (c *modelClone[K, V]) check(t *testing.T, maker *keyMaker) {
 			require.Failf(t, "wrong index", "%q: got %d, want %d", key, index, position)
 		}
 	}
+}
+
+// checkRanges compares the iterators of the map, and random spans, with the model.
+func (c *modelClone[K, V]) checkRanges(t *testing.T, maker *keyMaker, sorted []string) {
+	t.Helper()
+	values := make([]V, 0, len(sorted))
+	for _, key := range sorted {
+		values = append(values, c.model.entries[key].value)
+	}
+	whole := contents[V]{keys: sorted, values: values}
+	checkIterators(t, "map", c.tree, whole)
+
+	for range checkedSpans {
+		random := c.randomSpan(maker)
+		checkSpan(t, random.name, random.span, whole.within(random.narrowings))
+	}
+}
+
+// randomSpan is a span and the chain of narrowings that built it.
+type randomSpan[K ~string, V any] struct {
+	name       string
+	span       MapSpan[K, V]
+	narrowings []narrowing
+}
+
+func (c *modelClone[K, V]) randomSpan(maker *keyMaker) randomSpan[K, V] {
+	result := randomSpan[K, V]{span: c.tree.From("")}
+	for range 1 + maker.random.IntN(3) {
+		next := narrowing{
+			kind: narrowingKind(maker.random.IntN(int(narrowingKindCount))),
+			key:  c.model.absentKey(maker),
+		}
+		if len(c.model.keys) > 0 && maker.random.IntN(2) == 0 {
+			next.key = c.model.randomKey(maker.random)
+		}
+		if next.kind == narrowToPrefix {
+			next.key = next.key[:maker.random.IntN(len(next.key)+1)]
+		}
+		result.name += fmt.Sprintf(".%s(%q)", next.kind, next.key)
+		result.span = narrowSpan(result.span, next)
+		result.narrowings = append(result.narrowings, next)
+	}
+	return result
 }
 
 func (c *modelClone[K, V]) checkEntry(t *testing.T, method, wantKey string, key K, value V) {
@@ -295,17 +341,18 @@ func newModelClone[K ~string, V comparable]() *modelClone[K, V] {
 }
 
 // addClone clones target. If there are too many clones, the new one replaces another.
-func (h *harness[K, V]) addClone(target *modelClone[K, V]) {
+func (h *harness[K, V]) addClone(target *modelClone[K, V]) *modelClone[K, V] {
 	added := target.clone()
 	if len(h.clones) < maxClones {
 		h.clones = append(h.clones, added)
-		return
+		return added
 	}
 	replaced := h.random.IntN(maxClones)
 	if h.clones[replaced] == target {
 		replaced = (replaced + 1) % maxClones
 	}
 	h.clones[replaced] = added
+	return added
 }
 
 // changeStructure runs an insert or a delete and compares its effect with the prediction. Before
@@ -471,11 +518,12 @@ func (h *harness[K, V]) checkAll() {
 
 // weights are the relative frequencies of the operations in a random mix.
 type weights struct {
-	insert, replace, deletePresent, deleteMissing, clone, clear int
+	insert, replace, deletePresent, deleteMissing, clone, clear, loop int
 }
 
 func (w weights) total() int {
-	return w.insert + w.replace + w.deletePresent + w.deleteMissing + w.clone + w.clear
+	changes := w.insert + w.replace + w.deletePresent + w.deleteMissing + w.clone + w.clear
+	return changes + w.loop
 }
 
 // mix runs random operations on random clones.
@@ -511,12 +559,21 @@ func (h *harness[K, V]) mix(count int, frequency weights) {
 			h.finishOperation(target)
 			continue
 		}
-		changes := target.tree.changes
-		target.tree.Clear()
-		h.checkChanges("Clear", changes, target.tree.changes, true)
-		target.model = newReference[V]()
-		h.finishOperation(target)
+		if choice -= frequency.clear; choice < 0 {
+			h.clear(target)
+			continue
+		}
+		h.loop(target)
 	}
+}
+
+func (h *harness[K, V]) clear(target *modelClone[K, V]) {
+	h.t.Helper()
+	changes := target.tree.changes
+	target.tree.Clear()
+	h.checkChanges("Clear", changes, target.tree.changes, true)
+	target.model = newReference[V]()
+	h.finishOperation(target)
 }
 
 func (h *harness[K, V]) deleteAll(target *modelClone[K, V]) {
@@ -566,13 +623,14 @@ func runSmallModel[K ~string, V comparable](
 	model := newHarness(t, seed, newModelClone[K, V](), newValue)
 	model.checkAllEvery = 50
 	model.mix(2_000, weights{
-		insert: 60, replace: 10, deletePresent: 25, deleteMissing: 5, clone: 2, clear: 1,
+		insert: 60, replace: 10, deletePresent: 25, deleteMissing: 5, clone: 2, clear: 1, loop: 2,
 	})
 	model.checkAll()
 }
 
 func TestModelSmall(t *testing.T) {
-	seeds, pointerSeeds := 60, 3
+	const pointerSeeds = 3
+	seeds := 60
 	if testing.Short() {
 		seeds = 10
 	}
@@ -615,6 +673,14 @@ func TestModelLarge(t *testing.T) {
 			}
 			model.checkAll()
 
+			// A loop can clear its map, so each one runs on a clone, and main keeps its size.
+			for seed := range uint64(10) {
+				loops := newHarness(t, seed, main.clone(), sameNumber)
+				loops.loop(loops.clones[0])
+				loops.checkAll()
+			}
+			model.checkAll()
+
 			model.appendKeys(main, 4*maxEntries*maxChildren)
 			model.checkAll()
 
@@ -629,7 +695,7 @@ func TestModelLarge(t *testing.T) {
 			model.checkAll()
 
 			model.mix(10_000, weights{
-				insert: 50, replace: 10, deletePresent: 50, deleteMissing: 5, clone: 1,
+				insert: 50, replace: 10, deletePresent: 50, deleteMissing: 5, clone: 1, loop: 1,
 			})
 			model.checkAll()
 
@@ -689,13 +755,13 @@ func FuzzModel(f *testing.F) {
 	randomStart := newFuzzStart(func([]string) {})
 	sortedStart := newFuzzStart(slices.Sort[[]string])
 
-	f.Add(uint64(1), byte(60), byte(10), byte(25), byte(5), byte(2), byte(1), byte(0))
-	f.Add(uint64(2), byte(20), byte(5), byte(80), byte(5), byte(1), byte(0), byte(1))
-	f.Add(uint64(3), byte(80), byte(5), byte(20), byte(5), byte(1), byte(0), byte(2))
+	f.Add(uint64(1), byte(60), byte(10), byte(25), byte(5), byte(2), byte(1), byte(2), byte(0))
+	f.Add(uint64(2), byte(20), byte(5), byte(80), byte(5), byte(1), byte(0), byte(2), byte(1))
+	f.Add(uint64(3), byte(80), byte(5), byte(20), byte(5), byte(1), byte(0), byte(2), byte(2))
 	f.Fuzz(func(
 		t *testing.T,
 		seed uint64,
-		insert, replace, deletePresent, deleteMissing, clone, clearAll, start byte,
+		insert, replace, deletePresent, deleteMissing, clone, clearAll, loop, start byte,
 	) {
 		frequency := weights{
 			insert:        int(insert),
@@ -704,6 +770,7 @@ func FuzzModel(f *testing.F) {
 			deleteMissing: int(deleteMissing),
 			clone:         int(clone),
 			clear:         int(clearAll),
+			loop:          int(loop),
 		}
 		if frequency.total() == 0 {
 			t.Skip("no operations")

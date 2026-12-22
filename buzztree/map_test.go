@@ -69,6 +69,15 @@ func TestNilMapPanics(t *testing.T) {
 		"Max":      func() { missing.Max() },
 		"Nth":      func() { missing.Nth(0) },
 		"Index":    func() { missing.Index("a") },
+		"All":      func() { missing.All() },
+		"Backward": func() { missing.Backward() },
+		"Keys":     func() { missing.Keys() },
+		"Values":   func() { missing.Values() },
+		"From":     func() { missing.From("a") },
+		"Above":    func() { missing.Above("a") },
+		"To":       func() { missing.To("a") },
+		"Below":    func() { missing.Below("a") },
+		"Prefix":   func() { missing.Prefix("a") },
 	}
 	for name, call := range calls {
 		assert.Panics(t, call, name)
@@ -221,4 +230,48 @@ func TestConcurrentClones(t *testing.T) {
 		}
 	}
 	checkBuffers(t, original, first, second, reader)
+}
+
+// TestConcurrentStructureChanges changes the structure around shared leaves in one goroutine while
+// another one reads a clone. Under the race detector, it fails if the change writes to them.
+func TestConcurrentStructureChanges(t *testing.T) {
+	t.Run("merge of two shared leaves", func(t *testing.T) {
+		tree := newSortedMap(3 * maxEntries)
+		for node := range 2 {
+			for i := minEntries; i < maxEntries; i++ {
+				tree.Delete(sortedKey(node*maxEntries + i))
+			}
+		}
+		require.Equal(t, []int{minEntries, minEntries, maxEntries}, rootChildSizes(tree))
+
+		changeDuringReads(t, tree, func() { tree.Delete(sortedKey(0)) })
+		assert.Equal(t, []int{2*minEntries - 1, maxEntries}, rootChildSizes(tree))
+	})
+
+	t.Run("append split after a shared leaf", func(t *testing.T) {
+		tree := newSortedMap(2 * maxEntries)
+		changeDuringReads(t, tree, func() { tree.Set(sortedKey(2*maxEntries), 0) })
+		assert.Equal(t, []int{maxEntries, maxEntries, 1}, rootChildSizes(tree))
+	})
+}
+
+// changeDuringReads clones tree, then calls change while another goroutine reads the clone.
+func changeDuringReads(t *testing.T, tree *Map[string, int], change func()) {
+	t.Helper()
+	clone := tree.Clone()
+	size := clone.Len()
+
+	var workers sync.WaitGroup
+	workers.Go(change)
+	workers.Go(func() {
+		count := 0
+		for key, value := range clone.All() {
+			assert.Equal(t, value, clone.Get(key))
+			count++
+		}
+		assert.Equal(t, size, count)
+	})
+	workers.Wait()
+	checkMap(t, tree)
+	checkMap(t, clone)
 }

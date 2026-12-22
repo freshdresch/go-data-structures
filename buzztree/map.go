@@ -215,9 +215,14 @@ func (m *Map[K, V]) Max() (K, V, bool) {
 // strings.Clone.
 func (m *Map[K, V]) Nth(i int) (K, V) {
 	if i < 0 || i >= m.length {
-		panic(fmt.Sprintf("buzztree: index %d is out of range for length %d", i, m.length))
+		panic(outOfRange(i, m.length))
 	}
 	return m.entryAt(i)
+}
+
+// outOfRange returns the panic message for an index that Nth does not accept.
+func outOfRange(index, length int) string {
+	return fmt.Sprintf("buzztree: index %d is out of range for length %d", index, length)
 }
 
 // entryAt returns the entry at position, which must be in range.
@@ -238,24 +243,38 @@ func (m *Map[K, V]) entryAt(position int) (K, V) {
 
 // Index returns the position of key in key order, counted from 0, or -1 if the key is absent.
 func (m *Map[K, V]) Index(key K) int {
-	if m.root == nil {
+	position, found := m.position(string(key))
+	if !found {
 		return -1
 	}
+	return position
+}
 
-	position := 0
+// position returns the number of keys that are less than key and reports whether key is present.
+func (m *Map[K, V]) position(key string) (position int, found bool) {
+	if m.root == nil {
+		return 0, false
+	}
+
 	node := m.root
 	for range m.height {
 		parent := (*inner)(node)
-		index := parent.childIndex(string(key))
+		index := parent.childIndex(key)
 		for _, count := range parent.counts[:index] {
 			position += count
 		}
 		node = parent.children[index]
 	}
 
-	index, found := (*leaf[V])(node).find(string(key))
-	if !found {
-		return -1
+	index, found := (*leaf[V])(node).find(key)
+	return position + index, found
+}
+
+// countBelow returns the number of keys that are less than key, or at most key if orEqual is set.
+func (m *Map[K, V]) countBelow(key string, orEqual bool) int {
+	count, found := m.position(key)
+	if found && orEqual {
+		count++
 	}
-	return position + index
+	return count
 }

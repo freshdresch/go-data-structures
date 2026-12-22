@@ -71,8 +71,8 @@ func (l mergeLevel) deleteUnits(t *testing.T, tree *Map[string, int], node, from
 	}
 }
 
-func TestMergeLimits(t *testing.T) {
-	levels := []mergeLevel{
+func mergeLevels() []mergeLevel {
+	return []mergeLevel{
 		{
 			name:           "leaves",
 			entriesPerUnit: 1,
@@ -96,7 +96,10 @@ func TestMergeLimits(t *testing.T) {
 			},
 		},
 	}
-	for _, level := range levels {
+}
+
+func TestMergeLimits(t *testing.T) {
+	for _, level := range mergeLevels() {
 		for shrinking := range 2 {
 			small := level.minSize - 1
 			fitting := level.maxMergedSize - small
@@ -141,6 +144,26 @@ func testMerge(
 	wantSizes[shrinking] = size
 	require.Equal(t, level.height, tree.height)
 	assert.Equal(t, wantSizes, rootChildSizes(tree))
+}
+
+// TestSmallNodeStaysBetweenLargeNeighbors shrinks a node that fits neither neighbor. Its right
+// neighbor would fit the node after it, but a delete merges only the node that shrank.
+func TestSmallNodeStaysBetweenLargeNeighbors(t *testing.T) {
+	for _, level := range mergeLevels() {
+		t.Run(level.name, func(t *testing.T) {
+			small := level.minSize - 1
+			rightNeighbor := level.maxMergedSize - small + 1
+			last := level.maxMergedSize - rightNeighbor
+			require.Positive(t, last)
+
+			tree := newSortedMap(4 * level.fullSize * level.entriesPerUnit)
+			level.deleteUnits(t, tree, 3, last, level.fullSize)
+			level.deleteUnits(t, tree, 2, rightNeighbor, level.fullSize)
+			level.deleteUnits(t, tree, 1, small, level.fullSize)
+			checkMap(t, tree)
+			assert.Equal(t, []int{level.fullSize, small, rightNeighbor, last}, rootChildSizes(tree))
+		})
+	}
 }
 
 // TestInnerSplitAtEverySlot splits a full inner node by splitting each of its children in turn. The

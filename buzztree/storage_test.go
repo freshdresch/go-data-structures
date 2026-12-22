@@ -33,6 +33,8 @@ func TestAppendSplitOfSharedSmallLeaf(t *testing.T) {
 	clones := []*modelClone[string, int]{original, original.clone()}
 	for _, clone := range clones {
 		set(clone, 2*maxEntries)
+		converted := (*leaf[int])((*inner)(clone.tree.root).children[0])
+		assert.Same(t, clone.tree.owner, converted.owner, "the map must own the converted leaf")
 	}
 	for i, clone := range clones {
 		clone.tree.Delete(sortedKey(0))

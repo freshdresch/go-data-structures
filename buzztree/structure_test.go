@@ -199,3 +199,47 @@ func TestAppendSplitKeepsSharedLeaf(t *testing.T) {
 	assert.Equal(t, fullLeaf, (*inner)(clone.root).children[1])
 	assert.Equal(t, fullLeaf, (*inner)(tree.root).children[1])
 }
+
+// leafFill returns the share of the entry slots in all leaves that hold an entry.
+func leafFill(tree *Map[string, int]) float64 {
+	leaves := 0
+	eachLeaf(tree.root, tree.height, func(*leaf[int]) { leaves++ })
+	return float64(tree.Len()) / float64(leaves*maxEntries)
+}
+
+// TestInterleavedRunsFillLeaves inserts keys that ascend within each of several tenants, one key
+// per tenant in turn. If every split in the middle of the map were a middle split, the leaves would
+// be 52% full.
+func TestInterleavedRunsFillLeaves(t *testing.T) {
+	const tenants, keysPerTenant = 200, 500
+	tree := &Map[string, int]{}
+	for i := range keysPerTenant {
+		for tenant := range tenants {
+			tree.Set(fmt.Sprintf("tenant-%04d/orders/%08d", tenant, i), i)
+		}
+	}
+	checkMap(t, tree)
+	fill := leafFill(tree)
+	t.Logf("leaves are %.1f%% full", 100*fill)
+	assert.Greater(t, fill, 0.75)
+}
+
+// TestDescendingKeysAfterFullLeaf inserts keys that descend toward the end of a full leaf. They
+// differ in one byte, so each one is less than the separator that a split before it made. A split
+// that puts one of them into a new leaf must not repeat for the others.
+func TestDescendingKeysAfterFullLeaf(t *testing.T) {
+	for _, withClone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clone=%t", withClone), func(t *testing.T) {
+			tree := newSortedMap(maxEntries + 1)
+			if withClone {
+				tree = newSortedMap(maxEntries).Clone()
+				tree.Set(sortedKey(maxEntries), maxEntries)
+			}
+			for i := maxEntries / 2; i > 0; i-- {
+				tree.Set(sortedKey(maxEntries-1)+string(rune(i)), i)
+			}
+			checkMap(t, tree)
+			assert.LessOrEqual(t, (*inner)(tree.root).childCount, 4)
+		})
+	}
+}

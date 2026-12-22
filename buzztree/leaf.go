@@ -46,7 +46,15 @@ type leaf[V any] struct {
 	liveBytes    int  // bytes in buffer that belong to keys in the leaf
 	prefixLength int  // common prefix of the first and last keys
 	small        bool // the slices grow and do not belong to a fixedLeaf
+
+	// runEnd is the index after the last inserted entry, or 0 if there is none. Only a split of a
+	// full leaf reads it. A leaf becomes full only by an insert, which sets it, so changes that leave
+	// room in the leaf do not update it.
+	runEnd uint8
 }
+
+// A leaf that is too large for runEnd must not compile.
+const _ = uint8(maxEntries)
 
 // fixedLeaf is a leaf and its arrays in one allocation. The slices of the leaf point into them.
 type fixedLeaf[V any] struct {
@@ -118,6 +126,7 @@ func (l *leaf[V]) fillFrom(source *leaf[V]) {
 	l.refs = append(l.refs, source.refs...)
 	l.liveBytes = source.liveBytes
 	l.prefixLength = source.prefixLength
+	l.runEnd = source.runEnd
 }
 
 // newLeafFromRange returns a fixed-size leaf with the entries of source in [from, to).
@@ -203,6 +212,7 @@ func (l *leaf[V]) insertAt(index int, key string, value V) {
 	l.values = openSlot(l.values, index)
 	l.refs[index] = ref
 	l.values[index] = value
+	l.runEnd = uint8(index + 1)
 
 	isEdge := index == 0 || index == len(l.heads)-1
 	if isEdge && l.updatePrefix() {

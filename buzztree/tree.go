@@ -93,9 +93,13 @@ func takesLastChildren(path []step) bool {
 func (m *Map[K, V]) splitAndInsert(path []step, full *leaf[V], index int, key string, value V) {
 	var left, right *leaf[V]
 	var separator string
-	if index == maxEntries && takesLastChildren(path) {
+	continuesRun := index > 0 && index == int(full.runEnd)
+	switch {
+	case index == maxEntries && takesLastChildren(path):
 		left, separator, right = m.splitForAppend(full, key, value)
-	} else {
+	case continuesRun:
+		left, separator, right = m.splitAtRunEnd(full, index, key, value)
+	default:
 		left, separator, right = m.splitMiddle(full, index, key, value)
 	}
 	m.replaceAndAdd(
@@ -109,27 +113,62 @@ func (m *Map[K, V]) splitAndInsert(path []step, full *leaf[V], index int, key st
 }
 
 // splitForAppend puts an entry that follows the last one in the map into a new leaf. It does not
-// copy a fixed-size full leaf, even if the map does not own it, because the leaf stays as it is.
+// copy a fixed-size full leaf, even if the map does not own it, because its entries stay as they
+// are. A leaf that the map does not own also keeps its runEnd, which can cause one split at the end
+// of that leaf later.
 func (m *Map[K, V]) splitForAppend(
 	full *leaf[V],
 	key string,
 	value V,
 ) (left *leaf[V], separator string, right *leaf[V]) {
+	if full.owner == m.owner {
+		full.runEnd = 0
+	}
 	left = full
 	if full.small {
 		left = convertToFixed(full, m.owner)
 	}
 	separator = shortestSeparator(left.key(maxEntries-1), key)
+	return left, separator, newLeafAfter(left, key, value, m.owner)
+}
 
+// newLeafAfter returns a fixed-size leaf with one entry, which follows the entries of full.
+func newLeafAfter[V any](full *leaf[V], key string, value V, owner *owner) *leaf[V] {
 	// The next keys are likely to follow this one and to have a similar size.
-	room := left.liveBytes + left.liveBytes/8
+	room := full.liveBytes + full.liveBytes/8
 	if isInline(key) {
 		room = max(room, len(key))
 	}
-	right = newFixedLeaf[V](m.owner)
-	right.buffer = make([]byte, 0, room)
-	right.insertAt(0, key, value)
-	return left, separator, right
+	result := newFixedLeaf[V](owner)
+	result.buffer = make([]byte, 0, room)
+	result.insertAt(0, key, value)
+	return result
+}
+
+// splitAtRunEnd divides a full leaf at index, where an entry belongs that directly follows the
+// last inserted one. The new entry starts the right leaf, so the entries of an ascending run fill
+// the left one.
+func (m *Map[K, V]) splitAtRunEnd(
+	full *leaf[V],
+	index int,
+	key string,
+	value V,
+) (left *leaf[V], separator string, right *leaf[V]) {
+	separator = shortestSeparator(full.key(index-1), key)
+	if index < maxEntries {
+		left, right = m.divideLeaf(full, index)
+		right.insertAt(0, key, value)
+		return left, separator, right
+	}
+
+	// The last inserted entry is now in the right leaf. If the full leaf kept its runEnd, keys that
+	// descend toward its end would each get a leaf of their own.
+	left = full
+	if full.owner != m.owner {
+		left = copyLeaf(full, m.owner)
+	}
+	left.runEnd = 0
+	return left, separator, newLeafAfter(left, key, value, m.owner)
 }
 
 // splitMiddle divides a full leaf in half and inserts an entry that belongs at index into the half
@@ -143,21 +182,25 @@ func (m *Map[K, V]) splitMiddle(
 	const half = maxEntries / 2
 	separator = shortestSeparator(full.key(half-1), full.key(half))
 
-	right = newLeafFromRange(full, half, maxEntries, m.owner)
-	canCutInPlace := full.owner == m.owner && !full.small
-	if canCutInPlace {
-		left = full
-		left.truncate(half)
-	} else {
-		left = newLeafFromRange(full, 0, half, m.owner)
-	}
-
+	left, right = m.divideLeaf(full, half)
 	if key < separator {
 		left.insertAt(index, key, value)
 	} else {
 		right.insertAt(index-half, key, value)
 	}
 	return left, separator, right
+}
+
+// divideLeaf moves the entries of a full leaf from index on to a new leaf. Both parts must get at
+// least one entry.
+func (m *Map[K, V]) divideLeaf(full *leaf[V], index int) (left, right *leaf[V]) {
+	right = newLeafFromRange(full, index, maxEntries, m.owner)
+	canCutInPlace := full.owner == m.owner && !full.small
+	if canCutInPlace {
+		full.truncate(index)
+		return full, right
+	}
+	return newLeafFromRange(full, 0, index, m.owner), right
 }
 
 // replaceAndAdd stores left in the place that path leads to and adds right after it. It splits

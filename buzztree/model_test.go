@@ -108,6 +108,10 @@ func (k *keyMaker) distinct(count int) []string {
 type reference[V any] struct {
 	entries map[string]referenceEntry[V]
 	keys    []string
+
+	// lastInserts holds the key of the last insert into each leaf. A leaf can have none, or several
+	// after a merge, but a full leaf has at most one.
+	lastInserts map[string]bool
 }
 
 type referenceEntry[V any] struct {
@@ -116,11 +120,30 @@ type referenceEntry[V any] struct {
 }
 
 func newReference[V any]() *reference[V] {
-	return &reference[V]{entries: make(map[string]referenceEntry[V])}
+	return &reference[V]{
+		entries:     make(map[string]referenceEntry[V]),
+		lastInserts: make(map[string]bool),
+	}
 }
 
 func (r *reference[V]) clone() *reference[V] {
-	return &reference[V]{entries: maps.Clone(r.entries), keys: slices.Clone(r.keys)}
+	return &reference[V]{
+		entries:     maps.Clone(r.entries),
+		keys:        slices.Clone(r.keys),
+		lastInserts: maps.Clone(r.lastInserts),
+	}
+}
+
+// recordInsert updates lastInserts for an insert of key.
+func (r *reference[V]) recordInsert(before snapshot, key string) {
+	// An append split changes nothing in a leaf that the map does not own.
+	keepsLeaf := before.isAppendSplit() && !before.nodes[len(before.nodes)-1].owned
+	if !keepsLeaf {
+		for _, neighbor := range before.keys {
+			delete(r.lastInserts, neighbor)
+		}
+	}
+	r.lastInserts[key] = true
 }
 
 func (r *reference[V]) set(key string, value V) {
@@ -143,6 +166,7 @@ func (r *reference[V]) remove(key string) {
 
 	r.keys = r.keys[:len(r.keys)-1]
 	delete(r.entries, key)
+	delete(r.lastInserts, key)
 }
 
 func (r *reference[V]) randomKey(random *rand.Rand) string {
@@ -175,6 +199,15 @@ type modelClone[K ~string, V comparable] struct {
 
 func (c *modelClone[K, V]) clone() *modelClone[K, V] {
 	return &modelClone[K, V]{tree: c.tree.Clone(), model: c.model.clone()}
+}
+
+// snapshot describes the path to key, including what only the model knows.
+func (c *modelClone[K, V]) snapshot(key string) snapshot {
+	result := takeSnapshot(c.tree, K(key))
+	if result.entry > 0 {
+		result.followsLastInsert = c.model.lastInserts[result.keys[result.entry-1]]
+	}
+	return result
 }
 
 // check fully compares the map with its model.
@@ -362,16 +395,16 @@ func (h *harness[K, V]) changeStructure(
 	target *modelClone[K, V],
 	key string,
 	predict func(before snapshot, key string) prediction,
-	change func(),
+	change func(before snapshot),
 ) prediction {
 	h.t.Helper()
-	before := takeSnapshot(target.tree, K(key))
+	before := target.snapshot(key)
 	expected := predict(before, key)
 	if highest := expected.highestEvent(); highest != noEvent {
 		h.highestCount[highest]++
 		if h.highestCount[highest]%2 == 0 {
 			h.addClone(target)
-			before = takeSnapshot(target.tree, K(key))
+			before = target.snapshot(key)
 			expected = predict(before, key)
 		}
 	}
@@ -383,7 +416,7 @@ func (h *harness[K, V]) changeStructure(
 		}
 	}
 
-	change()
+	change(before)
 	checkPrediction(h.t, target.tree, K(key), before, expected)
 	return expected
 }
@@ -409,7 +442,10 @@ func (h *harness[K, V]) set(target *modelClone[K, V], key string) prediction {
 	if present {
 		apply()
 	} else {
-		predicted = h.changeStructure(target, key, predictInsert, apply)
+		predicted = h.changeStructure(target, key, predictInsert, func(before snapshot) {
+			apply()
+			target.model.recordInsert(before, key)
+		})
 	}
 	h.finishOperation(target)
 	return predicted
@@ -435,7 +471,7 @@ func (h *harness[K, V]) checkChanges(operation string, before, after uint64, wan
 func (h *harness[K, V]) deletePresent(target *modelClone[K, V], key string) {
 	h.t.Helper()
 	want := target.model.entries[key].value
-	h.changeStructure(target, key, predictDelete, func() {
+	h.changeStructure(target, key, predictDelete, func(snapshot) {
 		changes := target.tree.changes
 		previous, deleted := target.tree.Delete(K(key))
 		if !deleted || previous != want {
@@ -603,6 +639,30 @@ func (h *harness[K, V]) appendKeys(target *modelClone[K, V], count int) {
 	}
 }
 
+// insertRuns inserts keys that ascend from a present key. Every second run starts at the end of a
+// leaf, so that the leaf becomes full with the run at its end.
+func (h *harness[K, V]) insertRuns(target *modelClone[K, V], count int) {
+	h.t.Helper()
+	for run := range count {
+		start := target.model.randomKey(h.random)
+		if run%2 == 0 {
+			start = slices.Max(target.snapshot(start).keys)
+		}
+		for i := range 2 * maxEntries {
+			key := fmt.Sprintf("%s\x00%03d", start, i)
+			if _, present := target.model.entries[key]; present {
+				continue
+			}
+			h.set(target, key)
+			if i%16 == 0 {
+				// Replacing a value in a shared leaf copies it, and the run must go on in the copy.
+				h.addClone(target)
+				h.set(target, key)
+			}
+		}
+	}
+}
+
 func (h *harness[K, V]) requireEveryEvent() {
 	h.t.Helper()
 	for kind := noEvent + 1; kind < eventKindCount; kind++ {
@@ -681,6 +741,9 @@ func TestModelLarge(t *testing.T) {
 			}
 			model.checkAll()
 
+			model.insertRuns(main, 40)
+			model.checkAll()
+
 			model.appendKeys(main, 4*maxEntries*maxChildren)
 			model.checkAll()
 
@@ -744,6 +807,7 @@ func newFuzzStart(arrange func(keys []string)) func() *modelClone[string, int] {
 		arrange(keys)
 		start := newModelClone[string, int]()
 		for value, key := range keys {
+			start.model.recordInsert(start.snapshot(key), key)
 			start.tree.Set(key, value)
 			start.model.set(key, value)
 		}

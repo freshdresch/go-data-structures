@@ -17,6 +17,8 @@ const (
 	noEvent eventKind = iota
 	leafMiddleSplit
 	leafAppendSplit
+	leafRunSplit    // at an insertion point between two entries
+	leafRunEndSplit // at an insertion point after the last entry
 	leafMerge
 	leafRemoval
 	innerMiddleSplit
@@ -32,6 +34,8 @@ func (k eventKind) String() string {
 		"none",
 		"middle split of a leaf",
 		"append split of a leaf",
+		"run split inside a leaf",
+		"run split at the end of a leaf",
 		"merge of leaves",
 		"removal of a leaf",
 		"middle split of an inner node",
@@ -60,10 +64,12 @@ type pathNode struct {
 // snapshot describes the path to a key, with the root first.
 type snapshot struct {
 	nodes []pathNode
-	entry int // index in the leaf where the key is or belongs
+	entry int      // index in the leaf where the key is or belongs
+	keys  []string // of the leaf
 
-	// The keys on each side of the split point, if the leaf is full.
-	lastLeft, firstRight string
+	// followsLastInsert is set if the key belongs right after the last one inserted into the leaf.
+	// The tree does not tell, so the owner of the model sets it.
+	followsLastInsert bool
 }
 
 func takeSnapshot[K ~string, V any](tree *Map[K, V], key K) snapshot {
@@ -102,14 +108,18 @@ func takeSnapshot[K ~string, V any](tree *Map[K, V], key K) snapshot {
 	current.size = len(bottom.heads)
 	current.owned = bottom.owner == tree.owner
 	result.nodes = append(result.nodes, current)
-	for result.entry < current.size && bottom.key(result.entry) < string(key) {
+	for i := range current.size {
+		result.keys = append(result.keys, bottom.key(i))
+	}
+	for result.entry < current.size && result.keys[result.entry] < string(key) {
 		result.entry++
 	}
-	if current.size == maxEntries {
-		result.lastLeft = bottom.key(maxEntries/2 - 1)
-		result.firstRight = bottom.key(maxEntries / 2)
-	}
 	return result
+}
+
+// isAppendSplit reports whether an insert of the key starts a new last leaf.
+func (s snapshot) isAppendSplit() bool {
+	return len(s.nodes) > 0 && s.entry == maxEntries && s.isLastOnLevel(len(s.nodes)-1)
 }
 
 // isOwned reports whether the map owns every node on the path.
@@ -214,15 +224,26 @@ func predictInsert(before snapshot, key string) prediction {
 	// replace a full one. The size of the other one is siblingSize.
 	var goesRight bool
 	var siblingSize int
-	if before.entry == maxEntries && before.isLastOnLevel(leafDepth) {
+	switch {
+	case before.isAppendSplit():
 		result.add(leafAppendSplit, bottom.owned)
 		result.path[leafDepth].size = 1
 		siblingSize = maxEntries
 		goesRight = true
-	} else {
+	case before.followsLastInsert:
+		kind := leafRunSplit
+		if before.entry == maxEntries {
+			kind = leafRunEndSplit
+		}
+		result.add(kind, bottom.owned)
+		result.path[leafDepth].size = maxEntries - before.entry + 1
+		siblingSize = before.entry
+		goesRight = true
+	default:
 		result.add(leafMiddleSplit, bottom.owned)
-		shared := naivePrefixLength(before.lastLeft, before.firstRight)
-		goesRight = key >= before.firstRight[:shared+1]
+		lastLeft, firstRight := before.keys[maxEntries/2-1], before.keys[maxEntries/2]
+		shared := naivePrefixLength(lastLeft, firstRight)
+		goesRight = key >= firstRight[:shared+1]
 		result.path[leafDepth].size = maxEntries/2 + 1
 		siblingSize = maxEntries - maxEntries/2
 		if goesRight {

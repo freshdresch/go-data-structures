@@ -312,6 +312,19 @@ func TestSpanSeesLaterChanges(t *testing.T) {
 	}
 }
 
+// A walk would allocate its path.
+func TestSpanLenAllocatesNothing(t *testing.T) {
+	tree := newSortedMap(10 * maxEntries)
+	require.Equal(t, 1, tree.height)
+	span := tree.From(sortedKey(maxEntries / 2)).Below(sortedKey(9 * maxEntries))
+
+	var length int
+	allocations := testing.AllocsPerRun(10, func() { length = span.Len() })
+
+	assert.Zero(t, allocations)
+	assert.Equal(t, 9*maxEntries-maxEntries/2, length)
+}
+
 func TestSpanNthPanicsOutOfRange(t *testing.T) {
 	tree := newSortedMap(5)
 	span := tree.From(sortedKey(2))

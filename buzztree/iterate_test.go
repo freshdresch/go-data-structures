@@ -3,6 +3,7 @@ package buzztree
 import (
 	"iter"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -357,6 +358,75 @@ func TestScanAllocationsDoNotGrow(t *testing.T) {
 		})
 	}
 	assert.Equal(t, scan(100), scan(size))
+}
+
+// A search again always changes a bound, so unchanged bounds show that the cursor did not search.
+func TestCursorStepsInsideLeafOfUnchangedMap(t *testing.T) {
+	for _, backward := range []bool{false, true} {
+		for _, replaces := range []bool{false, true} {
+			tree := newSortedMap(2 * maxEntries)
+			current := newCursor(tree.span(), backward)
+			before := current
+			key := current.leaf.key(current.index())
+			if replaces {
+				tree.Set(key, -1)
+			}
+
+			current.advance(key)
+
+			wantFrom, wantTo := before.from+1, before.to
+			if backward {
+				wantFrom, wantTo = before.from, before.to-1
+			}
+			message := []any{"backward %t, replaces %t", backward, replaces}
+			assert.Equal(t, wantFrom, current.from, message...)
+			assert.Equal(t, wantTo, current.to, message...)
+			assert.Equal(t, before.low, current.low, message...)
+			assert.Equal(t, before.high, current.high, message...)
+		}
+	}
+}
+
+// TestNestedLoopsWithChanges runs a backward loop inside each step of a forward loop. The inner
+// loop inserts a key that the outer loop must yield next and deletes the key after it.
+func TestNestedLoopsWithChanges(t *testing.T) {
+	target := newModelClone[string, int]()
+	model := newHarness(t, 1, target, sameNumber)
+	for i := range 2 * maxEntries {
+		model.set(target, sortedKey(i))
+	}
+	newBody := func(name string, backward bool) *loopBody[string, int] {
+		return &loopBody[string, int]{
+			harness:  model,
+			target:   target,
+			name:     name,
+			sorted:   slices.Sorted(slices.Values(target.model.keys)),
+			backward: backward,
+		}
+	}
+
+	outer := newBody("outer", false)
+	for key, value := range target.tree.All() {
+		outer.checkStep(key, value)
+		added := key + "\x00"
+		changes := !strings.HasSuffix(key, "\x00")
+
+		inner := newBody("inner", true)
+		for innerKey, innerValue := range target.tree.Backward() {
+			inner.checkStep(innerKey, innerValue)
+			switch {
+			case changes && inner.steps == 1:
+				inner.insert(added)
+			case changes && inner.steps == 2:
+				if position, _ := slices.BinarySearch(inner.sorted, added); position+1 < len(inner.sorted) {
+					inner.delete(inner.sorted[position+1])
+				}
+			}
+		}
+		inner.checkEnd()
+		outer.sorted = inner.sorted
+	}
+	outer.checkEnd()
 }
 
 func TestShortSpanVisitsAtMostTwoLeaves(t *testing.T) {

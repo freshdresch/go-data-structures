@@ -40,8 +40,23 @@ func (b bound) allowsBelow(key string) bool {
 	}
 }
 
+// isEqualBeforeLow reports whether a key equal to the bound is before the span when the bound is
+// its low end.
+func (b bound) isEqualBeforeLow() bool {
+	return b.kind == exclusive
+}
+
+// isEqualWithinHigh reports whether a key equal to the bound is inside the span when the bound is
+// its high end.
+func (b bound) isEqualWithinHigh() bool {
+	return b.kind == inclusive
+}
+
 // MapSpan is a live view of the keys in a range. It holds no entries of its own, so it sees later
 // changes to the map. The zero MapSpan is empty.
+//
+// A span keeps its bound keys alive. If a bound is a key that a map returned, the span also keeps
+// alive what that key keeps alive.
 //
 // For concurrent use, a method that looks up entries counts as a read of the map, and so does each
 // step of an iterator.
@@ -163,7 +178,7 @@ func (s MapSpan[K, V]) lowRank() int {
 	if s.low.kind == unbounded {
 		return 0
 	}
-	return s.source.countBelow(s.low.key, s.low.kind == exclusive)
+	return s.source.countBelow(s.low.key, s.low.isEqualBeforeLow())
 }
 
 // highRank returns the number of keys in the map that are not after the high bound.
@@ -171,15 +186,23 @@ func (s MapSpan[K, V]) highRank() int {
 	if s.high.kind == unbounded {
 		return s.source.length
 	}
-	return s.source.countBelow(s.high.key, s.high.kind == inclusive)
+	return s.source.countBelow(s.high.key, s.high.isEqualWithinHigh())
 }
 
 // Len returns the number of entries in the span. It does not walk the entries.
 func (s MapSpan[K, V]) Len() int {
+	_, length := s.ranks()
+	return length
+}
+
+// ranks returns the number of keys in the map that are before the span, and the number of keys in
+// the span. Both are 0 for the zero span.
+func (s MapSpan[K, V]) ranks() (before, length int) {
 	if s.source == nil {
-		return 0
+		return 0, 0
 	}
-	return max(0, s.highRank()-s.lowRank())
+	before = s.lowRank()
+	return before, max(0, s.highRank()-before)
 }
 
 // Min returns the entry with the smallest key in the span. It reports false if the span is empty.
@@ -204,10 +227,11 @@ func (s MapSpan[K, V]) Max() (K, V, bool) {
 // The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
 // strings.Clone.
 func (s MapSpan[K, V]) Nth(i int) (K, V) {
-	if length := s.Len(); i < 0 || i >= length {
+	before, length := s.ranks()
+	if i < 0 || i >= length {
 		panic(outOfRange(i, length))
 	}
-	return s.source.entryAt(s.lowRank() + i)
+	return s.source.entryAt(before + i)
 }
 
 // Index returns the position of key in key order, counted from 0 at the start of the span. It

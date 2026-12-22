@@ -43,6 +43,9 @@ func newCursor[K ~string, V any](span MapSpan[K, V], backward bool) cursor[K, V]
 func (c *cursor[K, V]) seek() {
 	c.root = c.source.root
 	c.changes = c.source.changes
+	// A lower tree fills fewer steps, and the old ones beyond them would keep removed nodes and
+	// their values alive.
+	clear(c.path)
 	c.path = c.path[:0]
 	if c.root == nil {
 		c.leaf = nil
@@ -85,10 +88,10 @@ func (c *cursor[K, V]) findRange() {
 	size := len(c.leaf.heads)
 	c.from, c.to = 0, size
 	if !c.low.allowsAbove(c.leaf.key(0)) {
-		c.from = c.leaf.countBelow(c.low.key, c.low.kind == exclusive)
+		c.from = c.leaf.countBelow(c.low.key, c.low.isEqualBeforeLow())
 	}
 	if !c.high.allowsBelow(c.leaf.key(size - 1)) {
-		c.to = c.leaf.countBelow(c.high.key, c.high.kind == inclusive)
+		c.to = c.leaf.countBelow(c.high.key, c.high.isEqualWithinHigh())
 	}
 }
 
@@ -200,7 +203,7 @@ func (s MapSpan[K, V]) entries(backward bool) iter.Seq2[K, V] {
 // smallest key.
 //
 // The map may change during iteration. Each step yields the entry with the smallest key that is
-// greater than the last one.
+// greater than the last one. A loop that keeps inserting keys ahead of the iterator does not end.
 //
 // A key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
 // strings.Clone.
@@ -212,7 +215,7 @@ func (m *Map[K, V]) All() iter.Seq2[K, V] {
 // starts from the largest key.
 //
 // The map may change during iteration. Each step yields the entry with the largest key that is
-// less than the last one.
+// less than the last one. A loop that keeps inserting keys ahead of the iterator does not end.
 //
 // A key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
 // strings.Clone.
@@ -256,6 +259,9 @@ func (s MapSpan[K, V]) All() iter.Seq2[K, V] {
 func (s MapSpan[K, V]) Backward() iter.Seq2[K, V] {
 	return s.entries(true)
 }
+
+// Keys and Values have loops of their own. Building them on entries would add a call for each
+// entry, and Keys would read every value without yielding it.
 
 // Keys returns an iterator over the keys of the span in order. The map may change during
 // iteration, as described for [Map.All].

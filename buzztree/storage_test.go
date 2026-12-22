@@ -161,6 +161,30 @@ func (v *valueTracker) check(t *testing.T) {
 	runtime.KeepAlive(v)
 }
 
+func TestLiveIteratorDoesNotKeepRemovedValues(t *testing.T) {
+	tracker := &valueTracker{}
+	for i := range 2 * maxEntries {
+		tracker.set(sortedKey(i))
+	}
+	require.Equal(t, 1, tracker.tree.height)
+
+	steps := 0
+	for range tracker.tree.All() {
+		steps++
+		switch steps {
+		case 1:
+			// The new tree is a single leaf, so it is lower than the old one.
+			tracker.tree.Clear()
+			for i := 1; i <= 3; i++ {
+				tracker.set(sortedKey(i))
+			}
+		case 2:
+			tracker.check(t)
+		}
+	}
+	require.Equal(t, 4, steps)
+}
+
 func TestRemovedValuesAreFreed(t *testing.T) {
 	tracker := &valueTracker{}
 	for i := range 2 * maxEntries {

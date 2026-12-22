@@ -148,7 +148,8 @@ func fileKeys(lines []string) keySource {
 	}
 }
 
-// readKeyFile returns the distinct lines of the file, without empty ones, in a fixed random order.
+// readKeyFile returns the distinct lines of the file, without empty ones, in a random order that
+// depends on the seed.
 func readKeyFile(tb testing.TB, path string) []string {
 	contents, err := os.ReadFile(path)
 	require.NoError(tb, err, "%s must name a readable file", keyFileVariable)
@@ -265,8 +266,8 @@ func ascendingKeys() keySource {
 }
 
 // equalHeadKeys gives whole groups on each call, so that a map built from one call has runs of
-// keys whose heads are equal. A group is smaller than a leaf of buzztree, so most leaves span
-// several groups. A leaf inside one group has distinct heads, so the row is a mixture.
+// keys whose heads are equal. A leaf of buzztree with 32 or more entries is at least two groups
+// long, so it always spans several groups.
 func equalHeadKeys() keySource {
 	random := newRandom(13)
 	randomBytes := func(length int) string {

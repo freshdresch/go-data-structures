@@ -250,6 +250,13 @@ func (m *keyMeter) report(count int) {
 	m.b.ReportMetric(float64(m.objects)/keys, "allocs/key")
 }
 
+// collectBeforeTiming goes between the setup of a benchmark and its timed loop. The setup leaves
+// the heap at an arbitrary point before the next garbage collection, so without this, whether a
+// collection fell into the timed part would depend on the setup.
+func collectBeforeTiming() {
+	runtime.GC()
+}
+
 func BenchmarkGet(b *testing.B) {
 	forEachRow(b, onEveryKeySet, func(b *testing.B, spec row) {
 		subject := sharedMap(spec)
@@ -575,6 +582,7 @@ func BenchmarkChurn(b *testing.B) {
 
 		next := 0
 		b.ReportAllocs()
+		collectBeforeTiming()
 		for b.Loop() {
 			subject.remove(present[next].remove)
 			subject.set(absent[next].insert, next)
@@ -586,10 +594,13 @@ func BenchmarkChurn(b *testing.B) {
 		}
 
 		require.Equal(b, len(present), subject.length())
-		// The length stays the same if both the removes and the inserts did nothing.
+		// The length stays the same if both the removes and the inserts did nothing, and after an
+		// even number of laps so do the keys. The values still differ, because build gave each key
+		// its index before the shuffle, and the loop writes the index after it.
 		for i := range min(b.N, len(present), checkedKeys) {
-			_, found := subject.get(present[i].remove)
+			value, found := subject.get(present[i].remove)
 			require.True(b, found, "inserted key %q", present[i].remove)
+			require.Equal(b, i, value, "inserted key %q", present[i].remove)
 			_, found = subject.get(absent[i].remove)
 			require.False(b, found, "removed key %q", absent[i].remove)
 		}
@@ -685,6 +696,7 @@ func benchmarkCloneAndWrite(b *testing.B, keysOf func(keyData) []string, growth 
 				var cloned clonedMap[int]
 				lastWritten, next := "", 0
 				b.ReportAllocs()
+				collectBeforeTiming()
 				for b.Loop() {
 					cloned = base.clone()
 					for range writes {
@@ -739,6 +751,7 @@ func BenchmarkEdgeChurn(b *testing.B) {
 			subject := build(spec.impl, keys[:spec.size])
 
 			b.ReportAllocs()
+			collectBeforeTiming()
 			for b.Loop() {
 				subject.set(largest.insert, 0)
 				subject.remove(largest.remove)

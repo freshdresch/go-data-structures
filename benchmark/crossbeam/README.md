@@ -111,8 +111,8 @@ in `src/lib.rs`, and the Go programs read the `workloads` package.
 
 - `go`, `git`, `benchstat`, `cargo`, `rustc`, and `rustup` on the path. Linux also needs `lscpu`
   and `taskset`.
-- Go 1.25.5 or newer. The wrapper sets `GOTOOLCHAIN=local`, so it uses the installed Go, and
-  `benchmark/go.mod` says `go 1.25.5`.
+- Go 1.27.0 or newer. The wrapper sets `GOTOOLCHAIN=local`, so it uses the installed Go, and
+  `benchmark/go.mod` says `go 1.27.0`.
 - On Linux, the Go race tests need cgo and a C compiler such as gcc, and `CGO_ENABLED` must not
   be 0. (Since Go 1.20 the race detector on macOS does not need cgo.)
 - Install `benchstat` with `go install golang.org/x/perf/cmd/benchstat@latest`.

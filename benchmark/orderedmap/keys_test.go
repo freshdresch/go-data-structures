@@ -18,17 +18,27 @@ const (
 	tenantCount   = 1000
 	longKeySize   = 300
 	groupSize     = 64
-	outlierPeriod = 1000
+	outlierPeriod = 4
 	longPeriod    = 100
+
+	// Random parts of keys have from minHexDigits to maxHexDigits digits, so that the keys of a
+	// set do not all fill their allocations equally well.
+	minHexDigits = 8
+	maxHexDigits = 23
 
 	// A benchmark that inserts absent keys needs this many even when its map is smaller.
 	minAbsentKeys = 100
+
+	// A benchmark that builds maps of up to largestRotatedCount keys takes rotatedKeySets key sets
+	// in turn, because the branch predictor learns the order of a single small set.
+	largestRotatedCount = 1000
+	rotatedKeySets      = 512
 )
 
 var collections = []string{"orders", "customers", "sessions", "invoices", "events"}
 
-// keySource returns the next count keys of a key set. No two calls return the same key, except
-// for the keys of a file, which has no keys beyond its lines.
+// keySource returns the next count keys of a key set in a new slice. No two calls return the same
+// key, except for the keys of a file, which start over in a new order after the last line.
 type keySource func(count int) []string
 
 type keySet struct {
@@ -37,9 +47,29 @@ type keySet struct {
 	runsAll bool
 	// prefixLength is the length of the prefixes that BenchmarkPrefixLen counts.
 	prefixLength int
+	// smallestSize is the smallest map in which the keys have the property they are made for.
+	smallestSize int
 	// limit is the number of keys the set can give, or 0 if it has no limit.
 	limit     int
 	newSource func() keySource
+}
+
+func (s keySet) limitedSize(size int) int {
+	if s.limit == 0 {
+		return size
+	}
+	return min(size, s.limit)
+}
+
+// usableSizes returns the sizes that suit the set, limited to the number of keys it has.
+func (s keySet) usableSizes(sizes []int) []int {
+	var usable []int
+	for _, size := range sizes {
+		if size >= s.smallestSize {
+			usable = append(usable, s.limitedSize(size))
+		}
+	}
+	return slices.Compact(usable)
 }
 
 // keySets returns the generated key sets, and the set of the key file if one is named.
@@ -47,8 +77,11 @@ func keySets(tb testing.TB) []keySet {
 	sets := []keySet{
 		{name: "tenant", runsAll: true, prefixLength: len("tenant-0000"), newSource: tenantKeys},
 		{name: "short", runsAll: true, prefixLength: 2, newSource: shortKeys},
-		{name: "ascending", newSource: ascendingKeys},
-		{name: "equalheads", newSource: equalHeadKeys},
+		// In smaller maps, a tenant has about one key, so nothing ascends.
+		{name: "ascending", smallestSize: largestSize, newSource: ascendingKeys},
+		// Fewer keys than a few groups have no runs of equal heads.
+		{name: "equalheads", smallestSize: 1000, newSource: equalHeadKeys},
+		{name: "region", newSource: regionKeys},
 		{name: "outlier", newSource: outlierKeys},
 		{name: "long", newSource: longKeys},
 		{name: "mixedlong", newSource: mixedLongKeys},
@@ -59,28 +92,45 @@ func keySets(tb testing.TB) []keySet {
 		return sets
 	}
 	lines := readKeyFile(tb, path)
+	require.NotEmpty(tb, lines, "%s names %q, which has no keys", keyFileVariable, path)
 	return append(sets, keySet{
 		name:  "file",
 		limit: len(lines),
 		newSource: func() keySource {
-			return func(count int) []string {
-				// Reading again gives every caller strings of its own, which the footprint
-				// benchmark needs so that it can drop them.
-				return readKeyFile(tb, path)[:count]
-			}
+			// Reading again gives every source strings of its own, which the footprint benchmark
+			// needs so that it can drop them.
+			return fileKeys(readKeyFile(tb, path))
 		},
 	})
 }
 
-// readKeyFile returns the distinct lines of the file in a fixed random order.
+// fileKeys takes over lines and gives at most all of them in one call.
+func fileKeys(lines []string) keySource {
+	random := newRandom(16)
+	next := 0
+	return func(count int) []string {
+		if next+count > len(lines) {
+			shuffle(random, lines)
+			next = 0
+		}
+		keys := slices.Clone(lines[next : next+count])
+		next += count
+		return keys
+	}
+}
+
+// readKeyFile returns the distinct lines of the file, without empty ones, in a fixed random order.
 func readKeyFile(tb testing.TB, path string) []string {
 	contents, err := os.ReadFile(path)
-	require.NoError(tb, err)
+	require.NoError(tb, err, "%s must name a readable file", keyFileVariable)
 
 	seen := make(map[string]struct{})
 	var lines []string
 	for line := range strings.Lines(string(contents)) {
 		line = strings.TrimSuffix(line, "\n")
+		if line == "" {
+			continue
+		}
 		if _, isRepeat := seen[line]; isRepeat {
 			continue
 		}
@@ -96,21 +146,26 @@ func newRandom(seed uint64) *rand.Rand {
 }
 
 func shuffle[T any](random *rand.Rand, values []T) {
-	random.Shuffle(len(values), func(i, j int) {
-		values[i], values[j] = values[j], values[i]
+	random.Shuffle(len(values), func(first, second int) {
+		values[first], values[second] = values[second], values[first]
 	})
 }
 
-// shuffledCopies returns copies of the keys in a random order. Lookups and deletes use copies,
-// because a string comparison returns early for equal pointers, which would favor the maps that
-// keep the strings they were given.
-func shuffledCopies(keys []string) []string {
-	copies := make([]string, len(keys))
+// copies returns a copy of each key. Lookups and deletes use copies, because a string comparison
+// returns early for equal pointers, which would favor the maps that keep the strings they were
+// given.
+func copies(keys []string) []string {
+	copied := make([]string, len(keys))
 	for i, key := range keys {
-		copies[i] = strings.Clone(key)
+		copied[i] = strings.Clone(key)
 	}
-	shuffle(newRandom(2), copies)
-	return copies
+	return copied
+}
+
+func shuffledCopies(keys []string) []string {
+	shuffled := copies(keys)
+	shuffle(newRandom(2), shuffled)
+	return shuffled
 }
 
 // distinctKeys returns a source of the keys that next makes, without repeats.
@@ -130,15 +185,23 @@ func distinctKeys(next func() string) keySource {
 	}
 }
 
-func tenantKey(random *rand.Rand, tenant int, id uint64) string {
+func randomHex(random *rand.Rand, length int) string {
+	digits := make([]byte, length)
+	for i := range digits {
+		digits[i] = "0123456789abcdef"[random.IntN(16)]
+	}
+	return string(digits)
+}
+
+func tenantKey(random *rand.Rand, tenant int, id string) string {
 	return fmt.Sprintf(
-		"tenant-%04d/collection/%s/id/%016x",
+		"tenant-%04d/collection/%s/id/%s",
 		tenant, collections[random.IntN(len(collections))], id,
 	)
 }
 
 func shortKey(random *rand.Rand) string {
-	return fmt.Sprintf("%016x", random.Uint64())
+	return randomHex(random, minHexDigits+random.IntN(maxHexDigits-minHexDigits+1))
 }
 
 func padToLongKey(key string) string {
@@ -148,7 +211,7 @@ func padToLongKey(key string) string {
 func tenantKeys() keySource {
 	random := newRandom(10)
 	return distinctKeys(func() string {
-		return tenantKey(random, random.IntN(tenantCount), random.Uint64())
+		return tenantKey(random, random.IntN(tenantCount), shortKey(random))
 	})
 }
 
@@ -165,7 +228,10 @@ func ascendingKeys() keySource {
 	return distinctKeys(func() string {
 		tenant := random.IntN(tenantCount)
 		nextIDs[tenant]++
-		return tenantKey(random, tenant, nextIDs[tenant])
+		// The counter has a fixed width, so the digits after it do not change the order.
+		counter := fmt.Sprintf("%0*x", minHexDigits, nextIDs[tenant])
+		rest := randomHex(random, random.IntN(maxHexDigits-minHexDigits+1))
+		return tenantKey(random, tenant, counter+rest)
 	})
 }
 
@@ -200,19 +266,29 @@ func equalHeadKeys() keySource {
 	}
 }
 
-func outlierKeys() keySource {
-	const sharedPrefix = "region/europe/cluster/primary/table/row/"
+// regionKeys is the control for outlierKeys. Its keys all share a prefix of 40 bytes.
+func regionKeys() keySource {
 	random := newRandom(14)
-	made := 0
 	return distinctKeys(func() string {
-		key := sharedPrefix + shortKey(random)
-		// The first key is an outlier, so that the smallest maps have one too.
-		if made%outlierPeriod == 0 {
-			key = "~" + key[1:]
-		}
-		made++
-		return key
+		return "region/europe/cluster/primary/table/row/" + shortKey(random)
 	})
+}
+
+// outlierKeys gives the keys of regionKeys, but some start with another byte. There are enough of
+// them that the separators in the root of a tree include both kinds and share no prefix.
+func outlierKeys() keySource {
+	next := regionKeys()
+	made := 0
+	return func(count int) []string {
+		keys := next(count)
+		for i, key := range keys {
+			if made%outlierPeriod == 0 {
+				keys[i] = "~" + key[1:]
+			}
+			made++
+		}
+		return keys
+	}
 }
 
 func longKeys() keySource {
@@ -275,6 +351,23 @@ func loadKeys(set keySet, size int) keyData {
 	return data
 }
 
+// rebuildKeys returns the key sets of count keys that a benchmark builds its maps from in turn. It
+// returns one set if count is large. The keys belong to the caller, and it empties the cache, so
+// that no other keys are live.
+func rebuildKeys(set keySet, count int) [][]string {
+	dropKeys()
+	keySets := make([][]string, 1)
+	if count <= largestRotatedCount {
+		keySets = make([][]string, rotatedKeySets)
+	}
+
+	source := set.newSource()
+	for i := range keySets {
+		keySets[i] = source(count)
+	}
+	return keySets
+}
+
 func dropKeys() {
 	keyCache.name, keyCache.data = "", keyData{}
 }
@@ -291,4 +384,20 @@ func TestEqualHeadKeysFormRuns(t *testing.T) {
 			assert.NotEqual(t, keys[start-1][:5], keys[start][:5], "run at %d", start)
 		}
 	}
+}
+
+// Keys at regular intervals through the sorted keys stand for the separators in the root of a tree.
+func TestOutlierKeysReachTheRoot(t *testing.T) {
+	const separators = 8
+	keys := outlierKeys()(1000)
+	slices.Sort(keys)
+
+	outliers := 0
+	for i := range separators {
+		if keys[(i+1)*len(keys)/(separators+1)][0] == '~' {
+			outliers++
+		}
+	}
+	assert.Positive(t, outliers)
+	assert.Less(t, outliers, separators)
 }

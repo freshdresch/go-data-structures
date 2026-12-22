@@ -48,7 +48,7 @@ type backwardScanner[V any] interface {
 }
 
 type positioner[V any] interface {
-	nth(i int) (string, V)
+	nth(position int) (string, V)
 }
 
 type indexer interface {
@@ -57,6 +57,11 @@ type indexer interface {
 
 type prefixCounter interface {
 	prefixLen(prefix string) int
+}
+
+// sortedLoader is for an implementation with an operation of its own for sorted input.
+type sortedLoader[V any] interface {
+	load(key string, value V)
 }
 
 // liveScanner marks an implementation that allows the map to change during a scan.
@@ -95,9 +100,12 @@ func (m buzztreeMap[V]) get(key string) (V, bool) { return m.tree.Lookup(key) }
 func (m buzztreeMap[V]) remove(key string)        { m.tree.Delete(key) }
 func (m buzztreeMap[V]) length() int              { return m.tree.Len() }
 func (m buzztreeMap[V]) finish()                  {}
-func (m buzztreeMap[V]) nth(i int) (string, V)    { return m.tree.Nth(i) }
 func (m buzztreeMap[V]) index(key string) int     { return m.tree.Index(key) }
 func (m buzztreeMap[V]) changesDuringScan()       {}
+
+func (m buzztreeMap[V]) nth(position int) (string, V) {
+	return m.tree.Nth(position)
+}
 
 func (m buzztreeMap[V]) clone() clonedMap[V] {
 	return buzztreeMap[V]{tree: m.tree.Clone()}
@@ -138,13 +146,14 @@ func (m tidwallMap[V]) get(key string) (V, bool) { return m.tree.Get(key) }
 func (m tidwallMap[V]) remove(key string)        { m.tree.Delete(key) }
 func (m tidwallMap[V]) length() int              { return m.tree.Len() }
 func (m tidwallMap[V]) finish()                  {}
+func (m tidwallMap[V]) load(key string, value V) { m.tree.Load(key, value) }
 
 func (m tidwallMap[V]) clone() clonedMap[V] {
 	return tidwallMap[V]{tree: m.tree.Copy()}
 }
 
-func (m tidwallMap[V]) nth(i int) (string, V) {
-	key, value, _ := m.tree.GetAt(i)
+func (m tidwallMap[V]) nth(position int) (string, V) {
+	key, value, _ := m.tree.GetAt(position)
 	return key, value
 }
 
@@ -196,6 +205,11 @@ func (m partTxn[V]) finish()                  { m.txn.Commit() }
 
 // clone commits the map before its first clone. A map that was written to after a clone would
 // need another commit, which no benchmark does.
+//
+// Two clones made here are not independent. The commit in finish leaves the transaction of a clone
+// for reuse, and the next clone takes it over, so the first clone then holds what the second does.
+// No benchmark needs two clones at once, because each is done with a clone before it makes the
+// next one.
 func (m *partMap[V]) clone() clonedMap[V] {
 	if m.base == nil {
 		m.base = new(m.txn.Commit())
@@ -234,9 +248,12 @@ func (m sortedMap[V]) get(key string) (V, bool) { return m.tree.Lookup(key) }
 func (m sortedMap[V]) remove(key string)        { m.tree.Delete(key) }
 func (m sortedMap[V]) length() int              { return m.tree.Len() }
 func (m sortedMap[V]) finish()                  {}
-func (m sortedMap[V]) nth(i int) (string, V)    { return m.tree.Nth(i) }
 func (m sortedMap[V]) index(key string) int     { return m.tree.Index(key) }
 func (m sortedMap[V]) changesDuringScan()       {}
+
+func (m sortedMap[V]) nth(position int) (string, V) {
+	return m.tree.Nth(position)
+}
 
 func (m sortedMap[V]) clone() clonedMap[V] {
 	return sortedMap[V]{tree: m.tree.Clone()}
@@ -303,47 +320,47 @@ func TestAdaptersAgreeWithSortedSlice(t *testing.T) {
 	for i, key := range keys {
 		want[i] = entry{key: key, value: i}
 	}
-	slices.SortFunc(want, func(a, b entry) int {
-		return strings.Compare(a.key, b.key)
+	slices.SortFunc(want, func(left, right entry) int {
+		return strings.Compare(left.key, right.key)
 	})
 	reversed := slices.Clone(want)
 	slices.Reverse(reversed)
 
 	for _, impl := range implementations[int]() {
 		t.Run(impl.name, func(t *testing.T) {
-			m := impl.new()
+			subject := impl.new()
 			for i, key := range keys {
-				m.set(key, i)
+				subject.set(key, i)
 			}
-			require.Equal(t, len(keys), m.length())
+			require.Equal(t, len(keys), subject.length())
 
 			for i, key := range shuffledCopies(keys) {
-				_, found := m.get(key)
+				_, found := subject.get(key)
 				require.True(t, found, "probe %d", i)
 			}
 			for _, key := range absent {
-				_, found := m.get(key)
+				_, found := subject.get(key)
 				assert.False(t, found, "key %q", key)
 			}
-			assertOrderedReads(t, m, want, reversed)
+			assertOrderedReads(t, subject, want, reversed)
 
-			cloned := m.clone()
+			cloned := subject.clone()
 			cloned.set(absent[0], -1)
 			cloned.set(keys[0], -2)
 			cloned.finish()
 			assert.Equal(t, len(keys)+1, cloned.length())
-			assert.Equal(t, len(keys), m.length())
+			assert.Equal(t, len(keys), subject.length())
 			value, _ := cloned.get(keys[0])
 			assert.Equal(t, -2, value)
-			value, _ = m.get(keys[0])
+			value, _ = subject.get(keys[0])
 			assert.Equal(t, 0, value)
 
 			for _, key := range keys[:len(keys)/2] {
-				m.remove(strings.Clone(key))
+				subject.remove(strings.Clone(key))
 			}
-			require.Equal(t, len(keys)-len(keys)/2, m.length())
+			require.Equal(t, len(keys)-len(keys)/2, subject.length())
 			for i, key := range keys {
-				value, found := m.get(key)
+				value, found := subject.get(key)
 				require.Equal(t, i >= len(keys)/2, found, "key %q", key)
 				if found {
 					require.Equal(t, i, value, "key %q", key)
@@ -353,19 +370,19 @@ func TestAdaptersAgreeWithSortedSlice(t *testing.T) {
 	}
 }
 
-// assertOrderedReads checks the operations in key order that m has.
-func assertOrderedReads(t *testing.T, m orderedMap[int], want, reversed []entry) {
+// assertOrderedReads checks the operations in key order that subject has.
+func assertOrderedReads(t *testing.T, subject orderedMap[int], want, reversed []entry) {
 	t.Helper()
 	const limit = 10
 	middle := len(want) / 2
 
-	if ordered, ok := m.(scanner[int]); ok {
+	if ordered, ok := subject.(scanner[int]); ok {
 		assert.Equal(t, want, collect(len(want), ordered.scan))
 		assert.Equal(t, want[middle:middle+limit], collect(limit, func(visit func(string, int) bool) {
 			ordered.seek(strings.Clone(want[middle].key), visit)
 		}))
 	}
-	if ordered, ok := m.(backwardScanner[int]); ok {
+	if ordered, ok := subject.(backwardScanner[int]); ok {
 		assert.Equal(t, reversed, collect(len(want), ordered.scanBackward))
 		start := len(want) - 1 - middle
 		assert.Equal(t, reversed[start:start+limit], collect(limit, func(visit func(string, int) bool) {
@@ -374,15 +391,15 @@ func assertOrderedReads(t *testing.T, m orderedMap[int], want, reversed []entry)
 	}
 
 	for i, wanted := range want {
-		if ordered, ok := m.(positioner[int]); ok {
+		if ordered, ok := subject.(positioner[int]); ok {
 			key, value := ordered.nth(i)
 			require.Equal(t, wanted, entry{key: key, value: value}, "position %d", i)
 		}
-		if ordered, ok := m.(indexer); ok {
+		if ordered, ok := subject.(indexer); ok {
 			require.Equal(t, i, ordered.index(strings.Clone(wanted.key)), "key %q", wanted.key)
 		}
 	}
-	if ordered, ok := m.(prefixCounter); ok {
+	if ordered, ok := subject.(prefixCounter); ok {
 		prefix := want[middle].key[:len("tenant-0000")]
 		count := 0
 		for _, wanted := range want {

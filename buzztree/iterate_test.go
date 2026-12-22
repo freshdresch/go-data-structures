@@ -448,7 +448,7 @@ func TestShortSpanVisitsAtMostTwoLeaves(t *testing.T) {
 			tree.Above(sortedKey(start - 1)).To(sortedKey(start + spanSize - 1)),
 		}
 		for _, span := range spans {
-			require.Equal(t, spanSize, span.Len())
+			require.Len(t, slices.Collect(span.Keys()), spanSize)
 			assert.LessOrEqual(t, visitedLeaves(span, false), 2, "forward from %d", start)
 			assert.LessOrEqual(t, visitedLeaves(span, true), 2, "backward from %d", start)
 		}

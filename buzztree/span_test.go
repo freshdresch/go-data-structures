@@ -100,11 +100,6 @@ func checkSpan[K ~string, V comparable](
 	t.Helper()
 	checkIterators(t, name, span, want)
 	size := len(want.keys)
-	if length := span.Len(); length != size {
-		require.Failf(t, "wrong length", "%s: got %d, want %d", name, length, size)
-	}
-	require.Panics(t, func() { span.Nth(-1) }, name)
-	require.Panics(t, func() { span.Nth(size) }, name)
 
 	smallest, smallestValue, hasSmallest := span.Min()
 	largest, largestValue, hasLargest := span.Max()
@@ -119,13 +114,6 @@ func checkSpan[K ~string, V comparable](
 	require.Equal(t, want.values[0], smallestValue, "Min of %s", name)
 	require.Equal(t, want.keys[size-1], string(largest), "Max of %s", name)
 	require.Equal(t, want.values[size-1], largestValue, "Max of %s", name)
-
-	for _, position := range []int{0, size / 3, size / 2, size - 1} {
-		key, value := span.Nth(position)
-		require.Equal(t, want.keys[position], string(key), "Nth(%d) of %s", position, name)
-		require.Equal(t, want.values[position], value, "Nth(%d) of %s", position, name)
-		require.Equal(t, position, span.Index(key), "Index(%q) of %s", key, name)
-	}
 }
 
 // newMapOf returns a map with the given keys, which must be sorted, and its contents.
@@ -257,9 +245,6 @@ func TestSpans(t *testing.T) {
 				want.values = append(want.values, slices.Index(keys, key))
 			}
 			checkSpan(t, tc.name, span, want)
-			for _, key := range keys {
-				assert.Equal(t, slices.Index(tc.want, key), span.Index(key), "Index(%q)", key)
-			}
 		})
 	}
 }
@@ -275,7 +260,6 @@ func TestSpanBoundsOnOneKey(t *testing.T) {
 				return narrowSpan(lowOnly, narrowing{kind: high, key: "b"})
 			}
 			checkSpan(t, name+", absent", span(absent), contents[int]{})
-			assert.Equal(t, -1, span(absent).Index("b"), name)
 
 			var want contents[int]
 			if low == narrowFrom && high == narrowTo {
@@ -310,25 +294,4 @@ func TestSpanSeesLaterChanges(t *testing.T) {
 		}
 		assert.Equal(t, []string{"b", "c"}, keys, "each use starts from the beginning")
 	}
-}
-
-// A walk would allocate its path.
-func TestSpanLenAllocatesNothing(t *testing.T) {
-	tree := newSortedMap(10 * maxEntries)
-	require.Equal(t, 1, tree.height)
-	span := tree.From(sortedKey(maxEntries / 2)).Below(sortedKey(9 * maxEntries))
-
-	var length int
-	allocations := testing.AllocsPerRun(10, func() { length = span.Len() })
-
-	assert.Zero(t, allocations)
-	assert.Equal(t, 9*maxEntries-maxEntries/2, length)
-}
-
-func TestSpanNthPanicsOutOfRange(t *testing.T) {
-	tree := newSortedMap(5)
-	span := tree.From(sortedKey(2))
-	assert.PanicsWithValue(t, "buzztree: index 3 is out of range for length 3", func() {
-		span.Nth(3)
-	})
 }

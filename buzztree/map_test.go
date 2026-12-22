@@ -1,6 +1,7 @@
 package buzztree
 
 import (
+	"slices"
 	"sync"
 	"testing"
 
@@ -28,7 +29,8 @@ func TestInsertIntoLastFullLeaf(t *testing.T) {
 			_, replaced := tree.Set(newKey, -1)
 			assert.False(t, replaced)
 			checkMap(t, tree)
-			assert.Equal(t, size-maxEntries/2+1, tree.Index(newKey))
+			keysBelow := slices.Collect(tree.Below(newKey).Keys())
+			assert.Len(t, keysBelow, size-maxEntries/2+1)
 			assert.Equal(t, 2, tree.height)
 			assert.Equal(t, []int{maxChildren, 1}, rootChildSizes(tree))
 
@@ -82,16 +84,6 @@ func TestNilMapPanics(t *testing.T) {
 	for name, call := range calls {
 		assert.Panics(t, call, name)
 	}
-}
-
-func TestNthPanicsOutOfRange(t *testing.T) {
-	tree := newSortedMap(3)
-	assert.PanicsWithValue(t, "buzztree: index 3 is out of range for length 3", func() {
-		tree.Nth(3)
-	})
-	assert.PanicsWithValue(t, "buzztree: index -1 is out of range for length 3", func() {
-		tree.Nth(-1)
-	})
 }
 
 func TestClear(t *testing.T) {
@@ -197,13 +189,15 @@ func TestConcurrentClones(t *testing.T) {
 		assert.Less(t, tree.height, 2)
 	}
 	read := func() {
-		for i := range size {
-			key, value := reader.Nth(i)
-			if value != i || reader.Get(key) != i || reader.Index(key) != i {
-				assert.Fail(t, "wrong entry", "position %d: got %q, %d", i, key, value)
+		position := 0
+		for key, value := range reader.All() {
+			if value != position || reader.Get(key) != position {
+				assert.Fail(t, "wrong entry", "position %d: got %q, %d", position, key, value)
 				return
 			}
+			position++
 		}
+		assert.Equal(t, size, position)
 	}
 
 	var workers sync.WaitGroup
@@ -216,11 +210,13 @@ func TestConcurrentClones(t *testing.T) {
 	for tree, value := range map[*Map[string, int]]int{original: -1, second: -2} {
 		checkMap(t, tree)
 		require.Equal(t, size/stride, tree.Len())
-		for i := range tree.Len() {
-			key, got := tree.Nth(i)
-			assert.Equal(t, sortedKey(i*stride)+"/new", key)
+		position := 0
+		for key, got := range tree.All() {
+			assert.Equal(t, sortedKey(position*stride)+"/new", key)
 			assert.Equal(t, value, got)
+			position++
 		}
+		assert.Equal(t, size/stride, position)
 	}
 	for _, tree := range []*Map[string, int]{first, reader} {
 		checkMap(t, tree)

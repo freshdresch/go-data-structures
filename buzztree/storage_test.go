@@ -83,7 +83,7 @@ func TestStoredStringsHaveOwnMemory(t *testing.T) {
 		key := sortedKey(maxEntries)
 		tree.Set(key, 0)
 		separator := (*inner)(tree.root).separators[0]
-		stored, _ := tree.Nth(maxEntries)
+		stored, _, _ := tree.Max()
 		require.True(t, strings.HasPrefix(key, separator))
 		assert.NotSame(t, unsafe.StringData(key), unsafe.StringData(separator))
 		assert.NotSame(t, unsafe.StringData(stored), unsafe.StringData(separator))
@@ -91,7 +91,7 @@ func TestStoredStringsHaveOwnMemory(t *testing.T) {
 
 	t.Run("separator of a middle split", func(t *testing.T) {
 		tree := newSortedMap(maxEntries)
-		inOldLeaf, _ := tree.Nth(maxEntries / 2)
+		inOldLeaf, _, _ := tree.From(sortedKey(maxEntries / 2)).Min()
 		tree.Set(sortedKey(0)+"/new", 0)
 		separator := (*inner)(tree.root).separators[0]
 		inNewLeaf := (*leaf[int])((*inner)(tree.root).children[1]).key(0)
@@ -139,8 +139,7 @@ func (v *valueTracker) leafCount() int {
 func (v *valueTracker) check(t *testing.T) {
 	t.Helper()
 	isLive := make([]bool, len(v.freed))
-	for i := range v.tree.Len() {
-		key, value := v.tree.Nth(i)
+	for key, value := range v.tree.All() {
 		require.Equal(t, key, value.key)
 		isLive[value.id] = true
 	}

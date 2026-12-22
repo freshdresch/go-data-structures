@@ -15,7 +15,7 @@ import (
 const (
 	maxClones          = 6
 	maxRetainedStrings = 200
-	checkedPositions   = 100
+	checkedAbsentKeys  = 100
 	checkedSpans       = 10
 	maxLoopSteps       = 200
 	keysPerGroup       = 64
@@ -193,10 +193,10 @@ func (c *modelClone[K, V]) check(t *testing.T, maker *keyMaker) {
 		}
 	}
 	var zero V
-	for range checkedPositions {
+	for range checkedAbsentKeys {
 		key := K(c.model.absentKey(maker))
 		value, found := c.tree.Lookup(key)
-		if found || value != zero || c.tree.Contains(key) || c.tree.Index(key) != -1 {
+		if found || value != zero || c.tree.Contains(key) {
 			require.Failf(t, "found an absent key", "%q", key)
 		}
 	}
@@ -213,14 +213,6 @@ func (c *modelClone[K, V]) check(t *testing.T, maker *keyMaker) {
 	require.True(t, hasLargest, "Max")
 	c.checkEntry(t, "Min", sorted[0], smallest, smallestValue)
 	c.checkEntry(t, "Max", sorted[len(sorted)-1], largest, largestValue)
-	for range checkedPositions {
-		position := maker.random.IntN(len(sorted))
-		key, value := c.tree.Nth(position)
-		c.checkEntry(t, "Nth", sorted[position], key, value)
-		if index := c.tree.Index(key); index != position {
-			require.Failf(t, "wrong index", "%q: got %d, want %d", key, index, position)
-		}
-	}
 }
 
 // checkRanges compares the iterators of the map, and random spans, with the model.
@@ -481,7 +473,7 @@ func (h *harness[K, V]) retainKey(target *modelClone[K, V]) {
 	if target.tree.Len() == 0 {
 		return
 	}
-	key, _ := target.tree.Nth(h.random.IntN(target.tree.Len()))
+	key, _, _ := target.tree.From(K(target.model.randomKey(h.random))).Min()
 	kept := retainedString{returned: string(key), copied: strings.Clone(string(key))}
 	if len(h.retained) < maxRetainedStrings {
 		h.retained = append(h.retained, kept)

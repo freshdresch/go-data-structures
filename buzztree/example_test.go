@@ -30,12 +30,10 @@ func ExampleMap_Prefix() {
 	orders.Set("tenant-2/orders/1", "open")
 
 	tenant := orders.Prefix("tenant-1/")
-	fmt.Println(tenant.Len())
 	for key, state := range tenant.All() {
 		fmt.Println(key, state)
 	}
 	// Output:
-	// 2
 	// tenant-1/orders/7 shipped
 	// tenant-1/orders/8 open
 }

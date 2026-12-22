@@ -71,13 +71,6 @@ func (m *Map[K, V]) ownLeaf(path []step, target *leaf[V]) *leaf[V] {
 	return owned
 }
 
-// addToCounts adds change to the entry count at each step of path.
-func addToCounts(path []step, change int) {
-	for _, current := range path {
-		current.node.counts[current.index] += change
-	}
-}
-
 // takesLastChildren reports whether path leads to the last node on its level.
 func takesLastChildren(path []step) bool {
 	for _, current := range path {
@@ -98,14 +91,7 @@ func (m *Map[K, V]) splitAndInsert(path []step, full *leaf[V], index int, key st
 	} else {
 		left, separator, right = m.splitMiddle(full, index, key, value)
 	}
-	m.replaceAndAdd(
-		path,
-		unsafe.Pointer(left),
-		len(left.heads),
-		separator,
-		unsafe.Pointer(right),
-		len(right.heads),
-	)
+	m.replaceAndAdd(path, unsafe.Pointer(left), separator, unsafe.Pointer(right))
 }
 
 // splitForAppend puts an entry that follows the last one in the map into a new leaf. It does not
@@ -161,38 +147,32 @@ func (m *Map[K, V]) splitMiddle(
 }
 
 // replaceAndAdd stores left in the place that path leads to and adds right after it. It splits
-// full nodes on the way up. Together, left and right hold one entry more than the node they
-// replace. The map must own every node on path.
+// full nodes on the way up. The map must own every node on path.
 func (m *Map[K, V]) replaceAndAdd(
 	path []step,
 	left unsafe.Pointer,
-	leftCount int,
 	separator string,
 	right unsafe.Pointer,
-	rightCount int,
 ) {
 	for level := len(path) - 1; level >= 0; level-- {
 		parent, index := path[level].node, path[level].index
 		parent.children[index] = left
-		parent.counts[index] = leftCount
 		if parent.childCount < maxChildren {
-			parent.insertChild(index+1, separator, right, rightCount)
-			addToCounts(path[:level], 1)
+			parent.insertChild(index+1, separator, right)
 			return
 		}
 
 		var sibling *inner
 		if takesLastChildren(path[:level+1]) {
-			sibling = newInner(m.owner, right, rightCount)
+			sibling = newInner(m.owner, right)
 		} else {
-			separator, sibling = splitAndAddChild(parent, index+1, separator, right, rightCount)
+			separator, sibling = splitAndAddChild(parent, index+1, separator, right)
 		}
-		left, leftCount = unsafe.Pointer(parent), parent.total()
-		right, rightCount = unsafe.Pointer(sibling), sibling.total()
+		left, right = unsafe.Pointer(parent), unsafe.Pointer(sibling)
 	}
 
-	root := newInner(m.owner, left, leftCount)
-	root.insertChild(1, separator, right, rightCount)
+	root := newInner(m.owner, left)
+	root.insertChild(1, separator, right)
 	m.root = unsafe.Pointer(root)
 	m.height++
 }
@@ -205,13 +185,12 @@ func splitAndAddChild(
 	index int,
 	separator string,
 	child unsafe.Pointer,
-	count int,
 ) (middle string, right *inner) {
 	middle, right = full.splitMiddle()
 	if index <= full.childCount {
-		full.insertChild(index, separator, child, count)
+		full.insertChild(index, separator, child)
 	} else {
-		right.insertChild(index-full.childCount, separator, child, count)
+		right.insertChild(index-full.childCount, separator, child)
 	}
 	return middle, right
 }
@@ -275,7 +254,6 @@ func (m *Map[K, V]) mergeChild(parent *inner, index int, isLeaf bool) bool {
 			merged := mergeInners((*inner)(first), separator, (*inner)(second), m.owner)
 			parent.children[left] = unsafe.Pointer(merged)
 		}
-		parent.counts[left] += parent.counts[left+1]
 		parent.removeChild(left + 1)
 		return true
 	}

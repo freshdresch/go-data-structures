@@ -23,14 +23,12 @@ type inner struct {
 	childCount   int
 	prefixLength int // common prefix of the first and last separators
 	heads        [maxChildren - 1]uint64
-	counts       [maxChildren]int // entries below each child
 }
 
 // newInner returns an inner node with one child.
-func newInner(owner *owner, child unsafe.Pointer, count int) *inner {
+func newInner(owner *owner, child unsafe.Pointer) *inner {
 	result := &inner{owner: owner, childCount: 1}
 	result.children[0] = child
-	result.counts[0] = count
 	return result
 }
 
@@ -48,8 +46,6 @@ func mergeInners(left *inner, separator string, right *inner, owner *owner) *inn
 	result := &inner{owner: owner, childCount: left.childCount + right.childCount}
 	copy(result.children[:], left.children[:left.childCount])
 	copy(result.children[left.childCount:], right.children[:right.childCount])
-	copy(result.counts[:], left.counts[:left.childCount])
-	copy(result.counts[left.childCount:], right.counts[:right.childCount])
 
 	copy(result.separators[:], left.separators[:left.childCount-1])
 	result.separators[left.childCount-1] = separator
@@ -88,9 +84,8 @@ func (n *inner) childIndex(key string) int {
 
 // insertChild adds a child at index, which must be at least 1, with separator to its left. The
 // node must have fewer than maxChildren children.
-func (n *inner) insertChild(index int, separator string, child unsafe.Pointer, count int) {
+func (n *inner) insertChild(index int, separator string, child unsafe.Pointer) {
 	openSlot(n.children[:n.childCount], index)[index] = child
-	openSlot(n.counts[:n.childCount], index)[index] = count
 
 	separatorCount := n.childCount - 1
 	position := index - 1
@@ -109,7 +104,6 @@ func (n *inner) insertChild(index int, separator string, child unsafe.Pointer, c
 // index is 0.
 func (n *inner) removeChild(index int) {
 	closeSlot(n.children[:n.childCount], index)
-	closeSlot(n.counts[:n.childCount], index)
 
 	separatorCount := n.childCount - 1
 	n.childCount--
@@ -134,26 +128,15 @@ func (n *inner) splitMiddle() (separator string, right *inner) {
 
 	right = &inner{owner: n.owner, childCount: maxChildren - half}
 	copy(right.children[:], n.children[half:])
-	copy(right.counts[:], n.counts[half:])
 	copy(right.separators[:], n.separators[half:])
 	right.resetPrefix()
 
 	clear(n.children[half:])
-	clear(n.counts[half:])
 	clear(n.separators[half-1:])
 	clear(n.heads[half-1:])
 	n.childCount = half
 	n.resetPrefix()
 	return separator, right
-}
-
-// total returns the number of entries below the node.
-func (n *inner) total() int {
-	sum := 0
-	for _, count := range n.counts[:n.childCount] {
-		sum += count
-	}
-	return sum
 }
 
 // updatePrefix recomputes the prefix after the first or last separator changed. If its length

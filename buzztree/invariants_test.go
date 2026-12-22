@@ -108,11 +108,7 @@ func (c *checker[K, V]) checkInner(
 		if i < len(separators) {
 			below.high = &separators[i]
 		}
-		count := c.checkNode(node.children[i], height-1, owned, below)
-		if count != node.counts[i] {
-			c.failf("child %d has %d entries, but its count is %d", i, count, node.counts[i])
-		}
-		total += count
+		total += c.checkNode(node.children[i], height-1, owned, below)
 	}
 	return total
 }
@@ -136,7 +132,7 @@ func (c *checker[K, V]) checkSeparators(node *inner, separators []string) {
 func (c *checker[K, V]) checkUnusedInnerSlots(node *inner) {
 	c.t.Helper()
 	for i := node.childCount; i < maxChildren; i++ {
-		if node.children[i] != nil || node.counts[i] != 0 {
+		if node.children[i] != nil {
 			c.failf("unused child slot %d is not zero", i)
 		}
 	}

@@ -17,10 +17,10 @@
 // [strings.Clone].
 package buzztree
 
-import (
-	"fmt"
-	"unsafe"
-)
+import "unsafe"
+
+// noCounts is the panic message of the methods that need the number of entries below each child.
+const noCounts = "buzztree: this variant has no entry counts"
 
 // Map is an ordered map with string keys. The zero value is an empty map that is ready to use.
 // A Map must not be copied after first use. Use Clone instead.
@@ -75,7 +75,6 @@ func (m *Map[K, V]) Set(key K, value V) (previous V, replaced bool) {
 	if len(target.heads) < maxEntries {
 		target = m.ownLeaf(path, target)
 		target.insertAt(index, string(key), value)
-		addToCounts(path, 1)
 	} else {
 		m.splitAndInsert(path, target, index, string(key), value)
 	}
@@ -132,7 +131,6 @@ func (m *Map[K, V]) Delete(key K) (previous V, deleted bool) {
 	m.ownPath(path)
 	target = m.ownLeaf(path, target)
 	previous = target.removeAt(index)
-	addToCounts(path, -1)
 	m.length--
 	m.repairAfterDelete(path, len(target.heads))
 	m.changes++
@@ -208,73 +206,12 @@ func (m *Map[K, V]) Max() (K, V, bool) {
 	return K(last.key(index)), last.values[index], true
 }
 
-// Nth returns the entry at position i in key order, counted from 0. It panics if i is negative or
-// not less than Len.
-//
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
-func (m *Map[K, V]) Nth(i int) (K, V) {
-	if i < 0 || i >= m.length {
-		panic(outOfRange(i, m.length))
-	}
-	return m.entryAt(i)
+// Nth panics, because this variant has no entry counts.
+func (m *Map[K, V]) Nth(int) (K, V) {
+	panic(noCounts)
 }
 
-// outOfRange returns the panic message for an index that Nth does not accept.
-func outOfRange(index, length int) string {
-	return fmt.Sprintf("buzztree: index %d is out of range for length %d", index, length)
-}
-
-// entryAt returns the entry at position, which must be in range.
-func (m *Map[K, V]) entryAt(position int) (K, V) {
-	node := m.root
-	for range m.height {
-		parent := (*inner)(node)
-		index := 0
-		for position >= parent.counts[index] {
-			position -= parent.counts[index]
-			index++
-		}
-		node = parent.children[index]
-	}
-	target := (*leaf[V])(node)
-	return K(target.key(position)), target.values[position]
-}
-
-// Index returns the position of key in key order, counted from 0, or -1 if the key is absent.
-func (m *Map[K, V]) Index(key K) int {
-	position, found := m.position(string(key))
-	if !found {
-		return -1
-	}
-	return position
-}
-
-// position returns the number of keys that are less than key and reports whether key is present.
-func (m *Map[K, V]) position(key string) (position int, found bool) {
-	if m.root == nil {
-		return 0, false
-	}
-
-	node := m.root
-	for range m.height {
-		parent := (*inner)(node)
-		index := parent.childIndex(key)
-		for _, count := range parent.counts[:index] {
-			position += count
-		}
-		node = parent.children[index]
-	}
-
-	index, found := (*leaf[V])(node).find(key)
-	return position + index, found
-}
-
-// countBelow returns the number of keys that are less than key, or at most key if orEqual is set.
-func (m *Map[K, V]) countBelow(key string, orEqual bool) int {
-	count, found := m.position(key)
-	if found && orEqual {
-		count++
-	}
-	return count
+// Index panics, because this variant has no entry counts.
+func (m *Map[K, V]) Index(K) int {
+	panic(noCounts)
 }

@@ -173,36 +173,9 @@ func (s MapSpan[K, V]) narrowHigh(high bound) MapSpan[K, V] {
 	return s
 }
 
-// lowRank returns the number of keys in the map that are before the low bound.
-func (s MapSpan[K, V]) lowRank() int {
-	if s.low.kind == unbounded {
-		return 0
-	}
-	return s.source.countBelow(s.low.key, s.low.isEqualBeforeLow())
-}
-
-// highRank returns the number of keys in the map that are not after the high bound.
-func (s MapSpan[K, V]) highRank() int {
-	if s.high.kind == unbounded {
-		return s.source.length
-	}
-	return s.source.countBelow(s.high.key, s.high.isEqualWithinHigh())
-}
-
-// Len returns the number of entries in the span. It does not walk the entries.
+// Len panics, because this variant has no entry counts.
 func (s MapSpan[K, V]) Len() int {
-	_, length := s.ranks()
-	return length
-}
-
-// ranks returns the number of keys in the map that are before the span, and the number of keys in
-// the span. Both are 0 for the zero span.
-func (s MapSpan[K, V]) ranks() (before, length int) {
-	if s.source == nil {
-		return 0, 0
-	}
-	before = s.lowRank()
-	return before, max(0, s.highRank()-before)
+	panic(noCounts)
 }
 
 // Min returns the entry with the smallest key in the span. It reports false if the span is empty.
@@ -221,32 +194,12 @@ func (s MapSpan[K, V]) Max() (K, V, bool) {
 	return s.firstEntry(true)
 }
 
-// Nth returns the entry at position i in key order, counted from 0 at the start of the span. It
-// panics if i is negative or not less than Len.
-//
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
-func (s MapSpan[K, V]) Nth(i int) (K, V) {
-	before, length := s.ranks()
-	if i < 0 || i >= length {
-		panic(outOfRange(i, length))
-	}
-	return s.source.entryAt(before + i)
+// Nth panics, because this variant has no entry counts.
+func (s MapSpan[K, V]) Nth(int) (K, V) {
+	panic(noCounts)
 }
 
-// Index returns the position of key in key order, counted from 0 at the start of the span. It
-// returns -1 if the key is absent or outside the span.
-func (s MapSpan[K, V]) Index(key K) int {
-	if s.source == nil {
-		return -1
-	}
-	if !s.low.allowsAbove(string(key)) || !s.high.allowsBelow(string(key)) {
-		return -1
-	}
-
-	index := s.source.Index(key)
-	if index < 0 {
-		return -1
-	}
-	return index - s.lowRank()
+// Index panics, because this variant has no entry counts.
+func (s MapSpan[K, V]) Index(K) int {
+	panic(noCounts)
 }

@@ -118,7 +118,7 @@ func (m *Map[K, V]) splitForAppend(
 		room = max(room, len(key))
 	}
 	right = newFixedLeaf[V](m.owner)
-	right.buffer = make([]byte, 0, room)
+	right.buffer = emptyBuffer(room)
 	right.insertAt(0, key, value)
 	return left, separator, right
 }

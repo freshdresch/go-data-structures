@@ -26,8 +26,11 @@ type owner struct{ _ byte }
 // keyRef locates a key in the buffer, or at index offset of longKeys if length is longKeyMarker.
 type keyRef struct{ offset, length uint16 }
 
-// This fails to compile if the largest buffer of newBuffer or splitForAppend outgrows a keyRef.
-const _ = uint16(maxEntries * maxInlineKeySize * 5 / 4)
+// maxBufferSize is one of the size classes of Go, so emptyBuffer never returns more than this.
+const maxBufferSize = maxEntries * maxInlineKeySize * 5 / 4
+
+// This fails to compile if the largest key buffer outgrows a keyRef.
+const _ = uint16(maxBufferSize)
 
 // leaf holds entries in key order. The heads, refs, and values have the same length, and every slot
 // past it is zero, so that the garbage collector can free what deleted entries used.
@@ -78,9 +81,13 @@ func newSmallLeaf[V any](owner *owner, capacity int) *leaf[V] {
 }
 
 // newBuffer leaves a quarter spare, so steady deletes and inserts do not copy the buffer each time.
-// Its capacity covers the whole size class that Go allocates.
 func newBuffer(need int) []byte {
-	return slices.Grow([]byte(nil), need+need/4)
+	return emptyBuffer(need + need/4)
+}
+
+// emptyBuffer returns a buffer whose capacity covers the whole size class that Go allocates.
+func emptyBuffer(size int) []byte {
+	return slices.Grow([]byte(nil), size)
 }
 
 func isInline(key string) bool {

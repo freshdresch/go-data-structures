@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// iterable has the iterators that Map and MapSpan share.
 type iterable[K ~string, V any] interface {
 	All() iter.Seq2[K, V]
 	Backward() iter.Seq2[K, V]
@@ -19,7 +18,6 @@ type iterable[K ~string, V any] interface {
 	Values() iter.Seq[V]
 }
 
-// checkIterators compares every iterator of target with the entries it should yield.
 func checkIterators[K ~string, V comparable](
 	t *testing.T,
 	name string,
@@ -76,8 +74,8 @@ func checkIterators[K ~string, V comparable](
 	checkEnd("Values", count)
 }
 
-// loop iterates over the map or over a random span and changes the map at random inside the loop.
-// Each step must yield the next key in the model after the last one yielded.
+// loop changes the map at random while it iterates over the map or a random span. Each step must
+// yield the next key in the model after the last one.
 func (h *harness[K, V]) loop(target *modelClone[K, V]) {
 	h.t.Helper()
 	body := &loopBody[K, V]{
@@ -112,8 +110,7 @@ func (h *harness[K, V]) loop(target *modelClone[K, V]) {
 	body.checkEnd()
 }
 
-// loopBody follows one loop. The harness keeps the model up to date, and loopBody keeps the sorted
-// keys up to date.
+// loopBody keeps the sorted keys up to date, and the harness keeps the model up to date.
 type loopBody[K ~string, V comparable] struct {
 	harness    *harness[K, V]
 	target     *modelClone[K, V]
@@ -126,8 +123,7 @@ type loopBody[K ~string, V comparable] struct {
 	last  string // the key of the last step, if steps is positive
 }
 
-// loopWithoutPairs loops over Keys or Values. The value of a key is unique, so either one is enough
-// to check a step.
+// loopWithoutPairs uses either Keys or Values, which is enough because each value is unique.
 func (l *loopBody[K, V]) loopWithoutPairs(loops iterable[K, V]) {
 	l.harness.t.Helper()
 	if l.harness.random.IntN(2) == 0 {
@@ -153,7 +149,6 @@ func (l *loopBody[K, V]) loopWithoutPairs(loops iterable[K, V]) {
 	l.checkEnd()
 }
 
-// next returns the key that the next step must yield.
 func (l *loopBody[K, V]) next() (string, bool) {
 	from, to := 0, len(l.sorted)
 	if l.steps > 0 {
@@ -218,8 +213,7 @@ func (l *loopBody[K, V]) shouldStop() bool {
 	return l.steps == maxLoopSteps || l.harness.random.IntN(maxLoopSteps) == 0
 }
 
-// change makes at most one random change. Most changes are close to the last key, because those
-// decide what the next step yields.
+// change stays mostly close to the last key, because that decides what the next step yields.
 func (l *loopBody[K, V]) change() {
 	l.harness.t.Helper()
 	random := l.harness.random
@@ -253,7 +247,6 @@ func (l *loopBody[K, V]) change() {
 	}
 }
 
-// nearbyKey returns a key just before or just after the last one, or any key.
 func (l *loopBody[K, V]) nearbyKey() string {
 	switch l.harness.random.IntN(3) {
 	case 0:
@@ -317,8 +310,7 @@ func TestReplaceDuringIterationKeepsChangeCount(t *testing.T) {
 	assert.Equal(t, changes, tree.changes)
 }
 
-// TestAssignNewMapDuringIteration gives the map a new value with the same change count, so only the
-// root shows that the map changed.
+// The new map has the same change count here, so only its root shows the change.
 func TestAssignNewMapDuringIteration(t *testing.T) {
 	tree, _ := newMapOf("a", "b", "c")
 	changes := tree.changes
@@ -415,8 +407,7 @@ func TestIterationOfUnchangedMapDoesNotSearch(t *testing.T) {
 	}
 }
 
-// TestNestedLoopsWithChanges runs a backward loop inside each step of a forward loop. The inner
-// loop inserts a key that the outer loop must yield next and deletes the key after it.
+// Each inner loop changes what the outer loop must yield next.
 func TestNestedLoopsWithChanges(t *testing.T) {
 	target := newModelClone[string, int]()
 	model := newHarness(t, 1, target, sameNumber)

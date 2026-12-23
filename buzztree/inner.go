@@ -13,9 +13,8 @@ const (
 	maxMergedChildren = maxChildren * 3 / 4
 )
 
-// inner guides searches to the leaves. The separator at index i is greater than every key below
-// child i and at most every key below child i+1. Every slot past the last child or separator is
-// zero.
+// inner keeps separator i greater than every key below child i and at most every key below child
+// i+1. Every slot past the last child or separator is zero.
 type inner struct {
 	owner        *owner
 	separators   [maxChildren - 1]string
@@ -26,7 +25,6 @@ type inner struct {
 	counts       [maxChildren]int // entries below each child
 }
 
-// newInner returns an inner node with one child.
 func newInner(owner *owner, child unsafe.Pointer, count int) *inner {
 	result := &inner{owner: owner, childCount: 1}
 	result.children[0] = child
@@ -34,7 +32,6 @@ func newInner(owner *owner, child unsafe.Pointer, count int) *inner {
 	return result
 }
 
-// copyInner returns a copy of source that shares its children.
 func copyInner(source *inner, owner *owner) *inner {
 	result := new(inner)
 	*result = *source
@@ -42,8 +39,7 @@ func copyInner(source *inner, owner *owner) *inner {
 	return result
 }
 
-// mergeInners returns a node with the children of left followed by those of right, with separator
-// between them. It only reads the two nodes.
+// mergeInners only reads left and right, which other maps can share.
 func mergeInners(left *inner, separator string, right *inner, owner *owner) *inner {
 	result := &inner{owner: owner, childCount: left.childCount + right.childCount}
 	copy(result.children[:], left.children[:left.childCount])
@@ -58,8 +54,7 @@ func mergeInners(left *inner, separator string, right *inner, owner *owner) *inn
 	return result
 }
 
-// childIndex returns the index of the child whose range holds key. That is the number of
-// separators that are less than or equal to key.
+// childIndex returns the number of separators that are less than or equal to key.
 func (n *inner) childIndex(key string) int {
 	separatorCount := n.childCount - 1
 	if separatorCount == 0 {
@@ -86,8 +81,7 @@ func (n *inner) childIndex(key string) int {
 	return low
 }
 
-// insertChild adds a child at index, which must be at least 1, with separator to its left. The
-// node must have fewer than maxChildren children.
+// insertChild puts separator to the left of child. It requires index >= 1 and room for a child.
 func (n *inner) insertChild(index int, separator string, child unsafe.Pointer, count int) {
 	openSlot(n.children[:n.childCount], index)[index] = child
 	openSlot(n.counts[:n.childCount], index)[index] = count
@@ -105,8 +99,7 @@ func (n *inner) insertChild(index int, separator string, child unsafe.Pointer, c
 	n.heads[position] = head(separator[n.prefixLength:])
 }
 
-// removeChild removes the child at index and the separator to its left, or to its right if the
-// index is 0.
+// removeChild also removes the separator to the child's left, or to its right if index is 0.
 func (n *inner) removeChild(index int) {
 	closeSlot(n.children[:n.childCount], index)
 	closeSlot(n.counts[:n.childCount], index)
@@ -126,8 +119,7 @@ func (n *inner) removeChild(index int) {
 	}
 }
 
-// splitMiddle moves the upper half of the children of a full node to a new node. It returns the
-// separator between the two halves, which stays in neither of them.
+// splitMiddle requires a full node. The separator it returns stays in neither half.
 func (n *inner) splitMiddle() (separator string, right *inner) {
 	const half = maxChildren / 2
 	separator = n.separators[half-1]
@@ -147,7 +139,6 @@ func (n *inner) splitMiddle() (separator string, right *inner) {
 	return separator, right
 }
 
-// total returns the number of entries below the node.
 func (n *inner) total() int {
 	sum := 0
 	for _, count := range n.counts[:n.childCount] {
@@ -156,8 +147,7 @@ func (n *inner) total() int {
 	return sum
 }
 
-// updatePrefix recomputes the prefix after the first or last separator changed. If its length
-// changed, updatePrefix recomputes every head and returns true.
+// updatePrefix recomputes every head, and returns true, only if the prefix length changed.
 func (n *inner) updatePrefix() bool {
 	length := n.separatorPrefixLength()
 	if length == n.prefixLength {
@@ -167,7 +157,6 @@ func (n *inner) updatePrefix() bool {
 	return true
 }
 
-// resetPrefix recomputes the prefix and every head.
 func (n *inner) resetPrefix() {
 	n.setPrefixLength(n.separatorPrefixLength())
 }

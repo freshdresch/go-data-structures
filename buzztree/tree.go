@@ -2,11 +2,9 @@ package buzztree
 
 import "unsafe"
 
-// pathCapacity is the number of levels for which callers of descend make room on the stack. A path
-// grows onto the heap if the tree is taller.
+// pathCapacity is how many levels Set and Delete keep on the stack. A taller path uses the heap.
 const pathCapacity = 8
 
-// step is one level of a path: an inner node and the index of the child the path takes.
 type step struct {
 	node  *inner
 	index int
@@ -22,7 +20,6 @@ func (m *Map[K, V]) findLeaf(key string) *leaf[V] {
 	return (*leaf[V])(node)
 }
 
-// descend appends to path one step per level on the way to key, and returns the leaf it reaches.
 func (m *Map[K, V]) descend(path []step, key string) ([]step, unsafe.Pointer) {
 	node := m.root
 	for range m.height {
@@ -34,7 +31,6 @@ func (m *Map[K, V]) descend(path []step, key string) ([]step, unsafe.Pointer) {
 	return path, node
 }
 
-// replaceNode stores node in the place that path leads to, which is the root for an empty path.
 func (m *Map[K, V]) replaceNode(path []step, node unsafe.Pointer) {
 	if len(path) == 0 {
 		m.root = node
@@ -44,8 +40,7 @@ func (m *Map[K, V]) replaceNode(path []step, node unsafe.Pointer) {
 	last.node.children[last.index] = node
 }
 
-// ownPath replaces each inner node on path that the map does not own with a copy. It updates the
-// steps of path to the copies.
+// ownPath copies each inner node on path that the map does not own, and updates path to match.
 func (m *Map[K, V]) ownPath(path []step) {
 	for level := range path {
 		node := path[level].node
@@ -59,8 +54,7 @@ func (m *Map[K, V]) ownPath(path []step) {
 	}
 }
 
-// ownLeaf returns target if the map owns it. Otherwise, it replaces target with a copy and returns
-// that. The map must own every node on path.
+// ownLeaf requires that the map owns every node on path.
 func (m *Map[K, V]) ownLeaf(path []step, target *leaf[V]) *leaf[V] {
 	if target.owner == m.owner {
 		return target
@@ -71,14 +65,12 @@ func (m *Map[K, V]) ownLeaf(path []step, target *leaf[V]) *leaf[V] {
 	return owned
 }
 
-// addToCounts adds change to the entry count at each step of path.
 func addToCounts(path []step, change int) {
 	for _, current := range path {
 		current.node.counts[current.index] += change
 	}
 }
 
-// takesLastChildren reports whether path leads to the last node on its level.
 func takesLastChildren(path []step) bool {
 	for _, current := range path {
 		if current.index != current.node.childCount-1 {
@@ -88,8 +80,7 @@ func takesLastChildren(path []step) bool {
 	return true
 }
 
-// splitAndInsert adds an entry that belongs at index in a full leaf. The map must own every node
-// on path.
+// splitAndInsert requires a full leaf and a map that owns every node on path.
 func (m *Map[K, V]) splitAndInsert(path []step, full *leaf[V], index int, key string, value V) {
 	var left, right *leaf[V]
 	var separator string
@@ -108,8 +99,8 @@ func (m *Map[K, V]) splitAndInsert(path []step, full *leaf[V], index int, key st
 	)
 }
 
-// splitForAppend puts an entry that follows the last one in the map into a new leaf. It does not
-// copy a fixed-size full leaf, even if the map does not own it, because the leaf stays as it is.
+// splitForAppend requires a key that follows every key in the map. It leaves a fixed-size full leaf
+// as it is, so it does not copy one that the map does not own.
 func (m *Map[K, V]) splitForAppend(
 	full *leaf[V],
 	key string,
@@ -132,8 +123,6 @@ func (m *Map[K, V]) splitForAppend(
 	return left, separator, right
 }
 
-// splitMiddle divides a full leaf in half and inserts an entry that belongs at index into the half
-// whose range holds it.
 func (m *Map[K, V]) splitMiddle(
 	full *leaf[V],
 	index int,
@@ -160,9 +149,8 @@ func (m *Map[K, V]) splitMiddle(
 	return left, separator, right
 }
 
-// replaceAndAdd stores left in the place that path leads to and adds right after it. It splits
-// full nodes on the way up. Together, left and right hold one entry more than the node they
-// replace. The map must own every node on path.
+// replaceAndAdd requires that the map owns every node on path, and that left and right together
+// hold one entry more than the node they replace.
 func (m *Map[K, V]) replaceAndAdd(
 	path []step,
 	left unsafe.Pointer,
@@ -197,9 +185,8 @@ func (m *Map[K, V]) replaceAndAdd(
 	m.height++
 }
 
-// splitAndAddChild divides a full node in half and adds a child that belongs at index, which must
-// be at least 1. The child goes into the half that holds the child before it. The results are the
-// new right half and the separator between the halves.
+// splitAndAddChild requires an index of at least 1. The child goes into the half that holds the
+// child before it.
 func splitAndAddChild(
 	full *inner,
 	index int,
@@ -216,8 +203,7 @@ func splitAndAddChild(
 	return middle, right
 }
 
-// repairAfterDelete removes or merges nodes that became too small. The size is the number of
-// entries left in the leaf that path leads to. The map must own every node on path.
+// repairAfterDelete requires that the map owns every node on path. size is what the leaf has left.
 func (m *Map[K, V]) repairAfterDelete(path []step, size int) {
 	for level := len(path) - 1; level >= 0; level-- {
 		parent, index := path[level].node, path[level].index
@@ -237,7 +223,6 @@ func (m *Map[K, V]) repairAfterDelete(path []step, size int) {
 	m.dropSingleChildRoots()
 }
 
-// dropSingleChildRoots makes the only child of the root the new root, as long as there is one.
 func (m *Map[K, V]) dropSingleChildRoots() {
 	for m.height > 0 {
 		root := (*inner)(m.root)
@@ -249,8 +234,6 @@ func (m *Map[K, V]) dropSingleChildRoots() {
 	}
 }
 
-// mergeChild merges the child at index with a neighbor if it is too small and the result is not
-// too large. It reports whether it did.
 func (m *Map[K, V]) mergeChild(parent *inner, index int, isLeaf bool) bool {
 	sizeOf, minSize, maxMergedSize := innerSize, minChildren, maxMergedChildren
 	if isLeaf {
@@ -260,7 +243,6 @@ func (m *Map[K, V]) mergeChild(parent *inner, index int, isLeaf bool) bool {
 		return false
 	}
 
-	// The left neighbor comes first.
 	for left := max(index-1, 0); left <= index && left+1 < parent.childCount; left++ {
 		first, second := parent.children[left], parent.children[left+1]
 		if sizeOf(first)+sizeOf(second) > maxMergedSize {

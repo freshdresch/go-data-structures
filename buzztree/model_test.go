@@ -53,8 +53,6 @@ func (k *keyMaker) next() string {
 	}
 }
 
-// keyOfSpecialLength returns a key at an edge of the length rules. It differs from others near its
-// start or near its end.
 func (k *keyMaker) keyOfSpecialLength() string {
 	lengths := []int{0, 1, maxInlineKeySize - 1, maxInlineKeySize, maxInlineKeySize + 1, 300}
 	length := lengths[k.random.IntN(len(lengths))]
@@ -87,7 +85,6 @@ func (k *keyMaker) groupKey() string {
 	return string(text)
 }
 
-// distinct returns count different keys in random order.
 func (k *keyMaker) distinct(count int) []string {
 	seen := make(map[string]bool, count)
 	keys := make([]string, 0, count)
@@ -104,7 +101,7 @@ func (k *keyMaker) distinct(count int) []string {
 	return keys
 }
 
-// reference is the model of one map. The slice of keys is unordered and serves to pick random ones.
+// reference keeps its keys in no order, to pick random ones.
 type reference[V any] struct {
 	entries map[string]referenceEntry[V]
 	keys    []string
@@ -149,7 +146,6 @@ func (r *reference[V]) randomKey(random *rand.Rand) string {
 	return r.keys[random.IntN(len(r.keys))]
 }
 
-// absentKey returns a key that is not in the model, and often almost equal to one that is.
 func (r *reference[V]) absentKey(maker *keyMaker) string {
 	for {
 		key := maker.next()
@@ -167,7 +163,6 @@ func (r *reference[V]) absentKey(maker *keyMaker) string {
 	}
 }
 
-// modelClone is a map under test and its model.
 type modelClone[K ~string, V comparable] struct {
 	tree  *Map[K, V]
 	model *reference[V]
@@ -177,7 +172,6 @@ func (c *modelClone[K, V]) clone() *modelClone[K, V] {
 	return &modelClone[K, V]{tree: c.tree.Clone(), model: c.model.clone()}
 }
 
-// check fully compares the map with its model.
 func (c *modelClone[K, V]) check(t *testing.T, maker *keyMaker) {
 	t.Helper()
 	checkMap(t, c.tree)
@@ -223,7 +217,6 @@ func (c *modelClone[K, V]) check(t *testing.T, maker *keyMaker) {
 	}
 }
 
-// checkRanges compares the iterators of the map, and random spans, with the model.
 func (c *modelClone[K, V]) checkRanges(t *testing.T, maker *keyMaker, sorted []string) {
 	t.Helper()
 	values := make([]V, 0, len(sorted))
@@ -239,7 +232,6 @@ func (c *modelClone[K, V]) checkRanges(t *testing.T, maker *keyMaker, sorted []s
 	}
 }
 
-// randomSpan is a span and the chain of narrowings that built it.
 type randomSpan[K ~string, V any] struct {
 	name       string
 	span       MapSpan[K, V]
@@ -297,7 +289,6 @@ func longestEqualRun[K ~string, V any](tree *Map[K, V]) int {
 // retainedString is a string that a map returned, and a copy in other memory.
 type retainedString struct{ returned, copied string }
 
-// harness applies operations to live clones and to their models.
 type harness[K ~string, V comparable] struct {
 	t        *testing.T
 	random   *rand.Rand
@@ -340,7 +331,6 @@ func newModelClone[K ~string, V comparable]() *modelClone[K, V] {
 	return &modelClone[K, V]{tree: &Map[K, V]{}, model: newReference[V]()}
 }
 
-// addClone clones target. If there are too many clones, the new one replaces another.
 func (h *harness[K, V]) addClone(target *modelClone[K, V]) *modelClone[K, V] {
 	added := target.clone()
 	if len(h.clones) < maxClones {
@@ -355,9 +345,8 @@ func (h *harness[K, V]) addClone(target *modelClone[K, V]) *modelClone[K, V] {
 	return added
 }
 
-// changeStructure runs an insert or a delete and compares its effect with the prediction. Before
-// every second operation with the same highest event, it clones the map, so that the event happens
-// on shared nodes too.
+// changeStructure clones the map before every second operation with the same highest event, so that
+// the event happens on shared nodes too.
 func (h *harness[K, V]) changeStructure(
 	target *modelClone[K, V],
 	key string,
@@ -388,7 +377,6 @@ func (h *harness[K, V]) changeStructure(
 	return expected
 }
 
-// set inserts key or replaces its value. It returns the prediction for an insert.
 func (h *harness[K, V]) set(target *modelClone[K, V], key string) prediction {
 	h.t.Helper()
 	h.valuesUsed++
@@ -415,7 +403,6 @@ func (h *harness[K, V]) set(target *modelClone[K, V], key string) prediction {
 	return predicted
 }
 
-// checkChanges verifies whether an operation raised the change count of its map.
 func (h *harness[K, V]) checkChanges(operation string, before, after uint64, wantRaise bool) {
 	h.t.Helper()
 	isRight := after == before
@@ -476,7 +463,7 @@ func (h *harness[K, V]) finishOperation(target *modelClone[K, V]) {
 	}
 }
 
-// retainKey keeps a string that the map returned. It must never change afterward.
+// retainKey keeps a string that the map returned, which must never change afterward.
 func (h *harness[K, V]) retainKey(target *modelClone[K, V]) {
 	if target.tree.Len() == 0 {
 		return
@@ -516,7 +503,6 @@ func (h *harness[K, V]) checkAll() {
 	h.checkRetained()
 }
 
-// weights are the relative frequencies of the operations in a random mix.
 type weights struct {
 	insert, replace, deletePresent, deleteMissing, clone, clear, loop int
 }
@@ -526,7 +512,6 @@ func (w weights) total() int {
 	return changes + w.loop
 }
 
-// mix runs random operations on random clones.
 func (h *harness[K, V]) mix(count int, frequency weights) {
 	h.t.Helper()
 	for range count {
@@ -583,9 +568,8 @@ func (h *harness[K, V]) deleteAll(target *modelClone[K, V]) {
 	}
 }
 
-// appendKeys inserts keys that are greater than every other key. After an append split, it deletes
-// and appends the new key again four times, because that is the reliable way to empty a leaf or an
-// inner node. Elsewhere, nodes merge before they are empty.
+// appendKeys deletes and appends the new key again four times after an append split, because that
+// reliably empties a leaf or an inner node. Elsewhere, nodes merge before they are empty.
 func (h *harness[K, V]) appendKeys(target *modelClone[K, V], count int) {
 	h.t.Helper()
 	// Random keys never start with this many 0xff bytes.
@@ -705,7 +689,6 @@ func TestModelLarge(t *testing.T) {
 	}
 }
 
-// TestModelTall covers a tree with three levels of inner nodes.
 func TestModelTall(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a map of 300,000 keys")

@@ -24,13 +24,11 @@ func (k narrowingKind) String() string {
 	return [...]string{"From", "Above", "To", "Below", "Prefix"}[k]
 }
 
-// narrowing is one call of a method that narrows a span.
 type narrowing struct {
 	kind narrowingKind
 	key  string
 }
 
-// allows is the model of a narrowing.
 func (n narrowing) allows(key string) bool {
 	switch n.kind {
 	case narrowFrom:
@@ -77,7 +75,7 @@ type contents[V any] struct {
 	values []V
 }
 
-// within returns the entries that every narrowing allows. They are next to each other.
+// within returns one range, because the entries that every narrowing allows are next to each other.
 func (c contents[V]) within(narrowings []narrowing) contents[V] {
 	from := 0
 	for from < len(c.keys) && !allAllow(narrowings, c.keys[from]) {
@@ -90,7 +88,6 @@ func (c contents[V]) within(narrowings []narrowing) contents[V] {
 	return contents[V]{keys: c.keys[from:to], values: c.values[from:to]}
 }
 
-// checkSpan compares every method of span that reads entries with the entries it should have.
 func checkSpan[K ~string, V comparable](
 	t *testing.T,
 	name string,
@@ -128,7 +125,7 @@ func checkSpan[K ~string, V comparable](
 	}
 }
 
-// newMapOf returns a map with the given keys, which must be sorted, and its contents.
+// newMapOf requires sorted keys.
 func newMapOf(keys ...string) (*Map[string, int], contents[int]) {
 	tree := &Map[string, int]{}
 	whole := contents[int]{keys: keys}

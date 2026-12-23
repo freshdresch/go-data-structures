@@ -9,8 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// naiveHead and naivePrefixLength compute what head and commonPrefixLength should, one byte at a
-// time, so that the checker does not rely on the code it checks.
+// naiveHead and naivePrefixLength keep the checker independent of the code that it checks.
 func naiveHead(suffix string) uint64 {
 	var result uint64
 	for i := range 8 {
@@ -30,13 +29,12 @@ func naivePrefixLength(first, last string) int {
 	return length
 }
 
-// keyRange is the range of keys that the separators above a node allow. A nil end has no bound.
+// keyRange has no bound at an end that is nil.
 type keyRange struct {
 	low  *string // inclusive
 	high *string // exclusive
 }
 
-// checker walks a tree in key order.
 type checker[K ~string, V comparable] struct {
 	t       *testing.T
 	tree    *Map[K, V]
@@ -49,7 +47,6 @@ func (c *checker[K, V]) failf(format string, args ...any) {
 	require.Failf(c.t, "broken invariant", format, args...)
 }
 
-// checkMap verifies every structural rule of the tree.
 func checkMap[K ~string, V comparable](t *testing.T, tree *Map[K, V]) {
 	t.Helper()
 	if tree.root == nil {
@@ -168,8 +165,7 @@ func (c *checker[K, V]) checkLeaf(node *leaf[V], parentOwned bool, allowed keyRa
 	return size
 }
 
-// checkLeafForm compares addresses and does not convert the leaf to a fixedLeaf, because that
-// conversion is not valid for a small leaf.
+// checkLeafForm compares addresses, because converting a small leaf to a fixedLeaf is not valid.
 func (c *checker[K, V]) checkLeafForm(node *leaf[V]) {
 	c.t.Helper()
 	var layout fixedLeaf[V]
@@ -290,7 +286,6 @@ func (c *checker[K, V]) checkKeys(node *leaf[V], allowed keyRange) {
 	}
 }
 
-// eachLeaf calls visit for every leaf below node, in key order.
 func eachLeaf[V any](node unsafe.Pointer, height int, visit func(*leaf[V])) {
 	if node == nil {
 		return

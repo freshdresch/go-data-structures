@@ -165,8 +165,7 @@ func TestAllocations(t *testing.T) {
 	}), "deleting a missing key right after Clone")
 }
 
-// TestConcurrentClones writes to a map and to a clone of its clone while two goroutines read a
-// third clone. The race detector reports a write to a node that the maps share.
+// The race detector reports a write to a node that the maps share.
 func TestConcurrentClones(t *testing.T) {
 	const size, stride = maxEntries * maxChildren, maxEntries
 	original := newSortedMap(size)
@@ -177,7 +176,7 @@ func TestConcurrentClones(t *testing.T) {
 	// The inserts split every leaf and the root. The deletes shrink all nodes evenly, so that leaves
 	// and then inner nodes merge.
 	write := func(tree *Map[string, int], value int) {
-		// This copies every other leaf before it splits. The others are still shared when they split.
+		// This copies every other leaf before it splits, and leaves the others shared.
 		for i := 0; i < size; i += 2 * maxEntries {
 			tree.Set(sortedKey(i), value)
 		}
@@ -232,8 +231,7 @@ func TestConcurrentClones(t *testing.T) {
 	checkBuffers(t, original, first, second, reader)
 }
 
-// TestConcurrentStructureChanges changes the structure around shared leaves in one goroutine while
-// another one reads a clone. Under the race detector, it fails if the change writes to them.
+// Under the race detector, this fails if a structure change writes to a shared leaf.
 func TestConcurrentStructureChanges(t *testing.T) {
 	t.Run("merge of two shared leaves", func(t *testing.T) {
 		tree := newSortedMap(3 * maxEntries)
@@ -255,7 +253,6 @@ func TestConcurrentStructureChanges(t *testing.T) {
 	})
 }
 
-// changeDuringReads clones tree, then calls change while another goroutine reads the clone.
 func changeDuringReads(t *testing.T, tree *Map[string, int], change func()) {
 	t.Helper()
 	clone := tree.Clone()

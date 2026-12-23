@@ -42,14 +42,13 @@ type Map[K ~string, V any] struct {
 // original, and both would write to the same nodes.
 type noCopy struct{}
 
-// Lock does nothing. The copylocks check of go vet looks for it.
+// Lock and Unlock do nothing. The copylocks check of go vet looks for them.
 func (*noCopy) Lock() {}
 
-// Unlock does nothing. The copylocks check of go vet looks for it.
 func (*noCopy) Unlock() {}
 
-// Set stores value under key. If the key was present, Set returns the value it replaced and true.
-// Set copies a new key. A key that is already present keeps its old copy.
+// Set stores value under key. If the key was present, it returns the replaced value and true, and
+// the map keeps its old copy of the key. Otherwise, it copies key.
 func (m *Map[K, V]) Set(key K, value V) (previous V, replaced bool) {
 	if m.root == nil {
 		first := newSmallLeaf[V](m.owner, smallLeafCapacity)
@@ -114,8 +113,7 @@ func (m *Map[K, V]) Contains(key K) bool {
 	return found
 }
 
-// Delete removes key. If the key was present, Delete returns the value it removed and true.
-// Otherwise, it changes nothing.
+// Delete removes key. If the key was present, it returns the removed value and true.
 func (m *Map[K, V]) Delete(key K) (previous V, deleted bool) {
 	if m.root == nil {
 		return previous, false
@@ -152,11 +150,12 @@ func (m *Map[K, V]) Clear() {
 	m.changes++
 }
 
-// Clone returns a map with the same entries. It takes constant time, because the two maps share
-// their nodes. The first write to a shared node copies that node and the path above it.
+// Clone returns a map with the same entries in constant time. The two maps share their nodes, and
+// the first write to a shared node copies it and the path above it. Values are copied by
+// assignment.
 //
 // Clone counts as a write to m. After it returns, the two maps are independent, so different
-// goroutines can use them at the same time, including to write. Values are copied by assignment.
+// goroutines can use them at the same time, including to write.
 func (m *Map[K, V]) Clone() *Map[K, V] {
 	// A new owner for each map leaves the shared nodes without one, so neither writes to them.
 	m.owner = new(owner)
@@ -170,8 +169,7 @@ func (m *Map[K, V]) Clone() *Map[K, V] {
 
 // Min returns the entry with the smallest key. It reports false if the map is empty.
 //
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
+// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
 func (m *Map[K, V]) Min() (K, V, bool) {
 	if m.root == nil {
 		var key K
@@ -189,8 +187,7 @@ func (m *Map[K, V]) Min() (K, V, bool) {
 
 // Max returns the entry with the largest key. It reports false if the map is empty.
 //
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
+// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
 func (m *Map[K, V]) Max() (K, V, bool) {
 	if m.root == nil {
 		var key K
@@ -211,8 +208,7 @@ func (m *Map[K, V]) Max() (K, V, bool) {
 // Nth returns the entry at position i in key order, counted from 0. It panics if i is negative or
 // not less than Len.
 //
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
+// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
 func (m *Map[K, V]) Nth(i int) (K, V) {
 	if i < 0 || i >= m.length {
 		panic(outOfRange(i, m.length))
@@ -220,12 +216,11 @@ func (m *Map[K, V]) Nth(i int) (K, V) {
 	return m.entryAt(i)
 }
 
-// outOfRange returns the panic message for an index that Nth does not accept.
 func outOfRange(index, length int) string {
 	return fmt.Sprintf("buzztree: index %d is out of range for length %d", index, length)
 }
 
-// entryAt returns the entry at position, which must be in range.
+// entryAt requires a position that is in range.
 func (m *Map[K, V]) entryAt(position int) (K, V) {
 	node := m.root
 	for range m.height {
@@ -270,7 +265,6 @@ func (m *Map[K, V]) position(key string) (position int, found bool) {
 	return position + index, found
 }
 
-// countBelow returns the number of keys that are less than key, or at most key if orEqual is set.
 func (m *Map[K, V]) countBelow(key string, orEqual bool) int {
 	count, found := m.position(key)
 	if found && orEqual {

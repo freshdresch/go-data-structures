@@ -42,13 +42,13 @@ func (k eventKind) String() string {
 	}[k]
 }
 
-// event is one structural change. For a merge, owned describes the node that shrank.
+// event is one structure change. For a merge, owned describes the node that shrank.
 type event struct {
 	kind  eventKind
 	owned bool
 }
 
-// pathNode describes a node on the path to a key. A neighbor that does not exist has size 0.
+// pathNode has size 0 for a neighbor that does not exist.
 type pathNode struct {
 	size      int
 	slot      int // index in the parent, 0 for the root
@@ -112,14 +112,12 @@ func takeSnapshot[K ~string, V any](tree *Map[K, V], key K) snapshot {
 	return result
 }
 
-// isOwned reports whether the map owns every node on the path.
 func (s snapshot) isOwned() bool {
 	return !slices.ContainsFunc(s.nodes, func(node pathNode) bool {
 		return !node.owned
 	})
 }
 
-// isLastOnLevel reports whether the path node at depth is the last node on its level.
 func (s snapshot) isLastOnLevel(depth int) bool {
 	for _, node := range s.nodes[1 : depth+1] {
 		if node.rightSize > 0 {
@@ -132,8 +130,7 @@ func (s snapshot) isLastOnLevel(depth int) bool {
 // unknownSize is the size of a neighbor that was not a neighbor before the operation.
 const unknownSize = -1
 
-// position is what a path node must look like after an operation. The size of a neighbor counts
-// only if the slot leaves room for that neighbor.
+// position ignores the size of a neighbor if slot leaves no room for that neighbor.
 type position struct {
 	size      int
 	slot      int
@@ -159,7 +156,6 @@ func (p *prediction) add(kind eventKind, owned bool) {
 	p.events = append(p.events, event{kind: kind, owned: owned})
 }
 
-// highestEvent returns the kind of the event closest to the root.
 func (p *prediction) highestEvent() eventKind {
 	if len(p.events) == 0 {
 		return noEvent
@@ -186,8 +182,6 @@ func newPrediction(before snapshot) prediction {
 	return result
 }
 
-// addSibling records that a split put a node next to the one at depth. The path continues in the
-// right one of the two if goesRight is set.
 func (p *prediction) addSibling(depth, size int, goesRight bool) {
 	if goesRight {
 		p.path[depth].slot++
@@ -210,8 +204,8 @@ func predictInsert(before snapshot, key string) prediction {
 		return result
 	}
 
-	// goesRight tells whether the path to the key continues in the right one of the two nodes that
-	// replace a full one. The size of the other one is siblingSize.
+	// goesRight tells whether the path continues in the right one of the two nodes that replace a full
+	// one. siblingSize is the size of the other one.
 	var goesRight bool
 	var siblingSize int
 	if before.entry == maxEntries && before.isLastOnLevel(leafDepth) {
@@ -347,7 +341,6 @@ func predictDelete(before snapshot, _ string) prediction {
 	return result
 }
 
-// matches reports whether the path node at depth is as predicted.
 func (p *prediction) matches(depth int, node pathNode) bool {
 	want := p.path[depth]
 	if want.slot == 0 {
@@ -367,7 +360,6 @@ func (p *prediction) matches(depth int, node pathNode) bool {
 		(node.owned || want.mayBeShared)
 }
 
-// checkPrediction compares the path to key in the tree with the prediction.
 func checkPrediction[K ~string, V any](
 	t *testing.T,
 	tree *Map[K, V],

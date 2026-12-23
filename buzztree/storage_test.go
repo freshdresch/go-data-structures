@@ -13,8 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestAppendSplitOfSharedSmallLeaf appends to both maps that share a full small leaf. Each map then
-// has its own copy of that leaf, and at most one copy can append to the shared buffer.
+// Each map gets its own copy of the leaf, and at most one copy can append to the shared buffer.
 func TestAppendSplitOfSharedSmallLeaf(t *testing.T) {
 	original := newModelClone[string, int]()
 	set := func(target *modelClone[string, int], position int) {
@@ -109,7 +108,6 @@ type trackedValue struct {
 	key string
 }
 
-// valueTracker stores values in a map and records which ones the garbage collector freed.
 type valueTracker struct {
 	tree  Map[string, *trackedValue]
 	freed []*atomic.Bool // by the id of the value
@@ -135,7 +133,6 @@ func (v *valueTracker) leafCount() int {
 	return (*inner)(v.tree.root).childCount
 }
 
-// check verifies that the values in the map are alive and that every other value is freed.
 func (v *valueTracker) check(t *testing.T) {
 	t.Helper()
 	isLive := make([]bool, len(v.freed))

@@ -10,13 +10,13 @@ const (
 	exclusive
 )
 
-// bound is one end of a span. The key counts only if the kind is not unbounded.
+// bound is one end of a span. Its key counts only if the kind is not unbounded.
 type bound struct {
 	key  string
 	kind boundKind
 }
 
-// allowsAbove reports whether key is inside the bound when it is the low end of a span.
+// allowsAbove reports whether key is inside b, which must be a low bound.
 func (b bound) allowsAbove(key string) bool {
 	switch b.kind {
 	case inclusive:
@@ -28,7 +28,7 @@ func (b bound) allowsAbove(key string) bool {
 	}
 }
 
-// allowsBelow reports whether key is inside the bound when it is the high end of a span.
+// allowsBelow reports whether key is inside b, which must be a high bound.
 func (b bound) allowsBelow(key string) bool {
 	switch b.kind {
 	case inclusive:
@@ -40,14 +40,12 @@ func (b bound) allowsBelow(key string) bool {
 	}
 }
 
-// isEqualBeforeLow reports whether a key equal to the bound is before the span when the bound is
-// its low end.
+// isEqualBeforeLow reports whether a low bound leaves out a key equal to it.
 func (b bound) isEqualBeforeLow() bool {
 	return b.kind == exclusive
 }
 
-// isEqualWithinHigh reports whether a key equal to the bound is inside the span when the bound is
-// its high end.
+// isEqualWithinHigh reports whether a high bound includes a key equal to it.
 func (b bound) isEqualWithinHigh() bool {
 	return b.kind == inclusive
 }
@@ -61,12 +59,12 @@ func (b bound) isEqualWithinHigh() bool {
 // For concurrent use, a method that looks up entries counts as a read of the map, and so does each
 // step of an iterator.
 type MapSpan[K ~string, V any] struct {
-	source    *Map[K, V] // nil only in the zero MapSpan, which is empty
+	source    *Map[K, V] // nil only in the zero MapSpan
 	low, high bound
 }
 
-// span returns the span with no bounds. It panics on a nil map, so that every method that returns
-// a span or an iterator panics when it is called and not when the result is used.
+// span panics on a nil map, so that a method that returns a span or an iterator panics when it is
+// called and not when the result is used.
 func (m *Map[K, V]) span() MapSpan[K, V] {
 	if m == nil {
 		panic("buzztree: method called on a nil Map")
@@ -129,8 +127,7 @@ func (s MapSpan[K, V]) Prefix(prefix K) MapSpan[K, V] {
 	return narrowed.Below(K(end))
 }
 
-// prefixEnd returns the smallest string that is greater than every string that starts with prefix.
-// It reports false if there is none.
+// prefixEnd returns the smallest string above every string with prefix, if there is one.
 func prefixEnd(prefix string) (string, bool) {
 	last := len(prefix) - 1
 	for last >= 0 && prefix[last] == 0xff {
@@ -145,7 +142,6 @@ func prefixEnd(prefix string) (string, bool) {
 	return string(end), true
 }
 
-// narrowLow returns the span with the stricter of its low bound and low.
 func (s MapSpan[K, V]) narrowLow(low bound) MapSpan[K, V] {
 	if s.source == nil {
 		return s
@@ -159,7 +155,6 @@ func (s MapSpan[K, V]) narrowLow(low bound) MapSpan[K, V] {
 	return s
 }
 
-// narrowHigh returns the span with the stricter of its high bound and high.
 func (s MapSpan[K, V]) narrowHigh(high bound) MapSpan[K, V] {
 	if s.source == nil {
 		return s
@@ -173,7 +168,6 @@ func (s MapSpan[K, V]) narrowHigh(high bound) MapSpan[K, V] {
 	return s
 }
 
-// lowRank returns the number of keys in the map that are before the low bound.
 func (s MapSpan[K, V]) lowRank() int {
 	if s.low.kind == unbounded {
 		return 0
@@ -181,7 +175,6 @@ func (s MapSpan[K, V]) lowRank() int {
 	return s.source.countBelow(s.low.key, s.low.isEqualBeforeLow())
 }
 
-// highRank returns the number of keys in the map that are not after the high bound.
 func (s MapSpan[K, V]) highRank() int {
 	if s.high.kind == unbounded {
 		return s.source.length
@@ -195,8 +188,6 @@ func (s MapSpan[K, V]) Len() int {
 	return length
 }
 
-// ranks returns the number of keys in the map that are before the span, and the number of keys in
-// the span. Both are 0 for the zero span.
 func (s MapSpan[K, V]) ranks() (before, length int) {
 	if s.source == nil {
 		return 0, 0
@@ -207,16 +198,14 @@ func (s MapSpan[K, V]) ranks() (before, length int) {
 
 // Min returns the entry with the smallest key in the span. It reports false if the span is empty.
 //
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
+// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
 func (s MapSpan[K, V]) Min() (K, V, bool) {
 	return s.firstEntry(false)
 }
 
 // Max returns the entry with the largest key in the span. It reports false if the span is empty.
 //
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
+// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
 func (s MapSpan[K, V]) Max() (K, V, bool) {
 	return s.firstEntry(true)
 }
@@ -224,8 +213,7 @@ func (s MapSpan[K, V]) Max() (K, V, bool) {
 // Nth returns the entry at position i in key order, counted from 0 at the start of the span. It
 // panics if i is negative or not less than Len.
 //
-// The key can keep up to 20 KiB of key storage alive. To keep a key for a long time, copy it with
-// strings.Clone.
+// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
 func (s MapSpan[K, V]) Nth(i int) (K, V) {
 	before, length := s.ranks()
 	if i < 0 || i >= length {

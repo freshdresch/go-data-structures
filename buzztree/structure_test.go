@@ -12,8 +12,7 @@ func sortedKey(position int) string {
 	return fmt.Sprintf("tenant-0001/orders/%08d", position)
 }
 
-// newSortedMap returns a map with the keys sortedKey(0) to sortedKey(size-1), inserted in order, so
-// that every node except the last one on each level is full.
+// newSortedMap inserts in order, so that every node except the last one on each level is full.
 func newSortedMap(size int) *Map[string, int] {
 	tree := &Map[string, int]{}
 	for i := range size {
@@ -22,7 +21,6 @@ func newSortedMap(size int) *Map[string, int] {
 	return tree
 }
 
-// rootChildSizes returns the number of entries or children of each child of the root.
 func rootChildSizes(tree *Map[string, int]) []int {
 	root := (*inner)(tree.root)
 	sizeOf := innerSize
@@ -48,9 +46,8 @@ func TestSortedInsertsFillLeaves(t *testing.T) {
 	}
 }
 
-// mergeLevel describes a tree whose root has two full nodes of one kind below it. A unit is what
-// one of these nodes counts, an entry or a full leaf. A full leaf disappears only when its last key
-// is deleted, because its full neighbors are too large to merge with.
+// mergeLevel has units of what one node counts, an entry or a full leaf. A full leaf disappears
+// only when its last key is deleted, because its full neighbors are too large to merge with.
 type mergeLevel struct {
 	name           string
 	entriesPerUnit int
@@ -61,7 +58,6 @@ type mergeLevel struct {
 	rootSize       func(tree *Map[string, int]) int
 }
 
-// deleteUnits deletes the units in [from, to) of one of the two nodes.
 func (l mergeLevel) deleteUnits(t *testing.T, tree *Map[string, int], node, from, to int) {
 	t.Helper()
 	start := node * l.fullSize * l.entriesPerUnit
@@ -118,8 +114,6 @@ func TestMergeLimits(t *testing.T) {
 	}
 }
 
-// testMerge shrinks one of two full neighbors to otherSize, then the one at index shrinking to
-// size, and checks whether the last step merges them.
 func testMerge(
 	t *testing.T,
 	level mergeLevel,
@@ -146,8 +140,7 @@ func testMerge(
 	assert.Equal(t, wantSizes, rootChildSizes(tree))
 }
 
-// TestSmallNodeStaysBetweenLargeNeighbors shrinks a node that fits neither neighbor. Its right
-// neighbor would fit the node after it, but a delete merges only the node that shrank.
+// The right neighbor would fit the node after it, but a delete merges only the node that shrank.
 func TestSmallNodeStaysBetweenLargeNeighbors(t *testing.T) {
 	for _, level := range mergeLevels() {
 		t.Run(level.name, func(t *testing.T) {
@@ -166,8 +159,7 @@ func TestSmallNodeStaysBetweenLargeNeighbors(t *testing.T) {
 	}
 }
 
-// TestInnerSplitAtEverySlot splits a full inner node by splitting each of its children in turn. The
-// new key goes to the right half of the child, so its path leads through the added child.
+// Each new key goes to the right half of its child, so its path leads through the added child.
 func TestInnerSplitAtEverySlot(t *testing.T) {
 	full := newSortedMap(maxEntries * maxChildren)
 	for slot := range maxChildren {

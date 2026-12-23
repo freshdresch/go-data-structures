@@ -13,8 +13,7 @@ const (
 	minEntries       = maxEntries / 4
 	maxMergedEntries = maxEntries * 3 / 4
 
-	// smallLeafCapacity is the number of entries for which a new small leaf has room.
-	smallLeafCapacity = 4
+	smallLeafCapacity = 4 // entries that a new small leaf has room for
 
 	maxInlineKeySize = 256
 	longKeyMarker    = maxInlineKeySize + 1
@@ -24,14 +23,14 @@ const (
 // can give every zero-size allocation the same address.
 type owner struct{ _ byte }
 
-// keyRef locates a key. When length is longKeyMarker, offset is an index into leaf.longKeys.
+// keyRef locates a key in the buffer, or at index offset of longKeys if length is longKeyMarker.
 type keyRef struct{ offset, length uint16 }
 
 // This fails to compile if the largest buffer of newBuffer or splitForAppend outgrows a keyRef.
 const _ = uint16(maxEntries * maxInlineKeySize * 5 / 4)
 
-// leaf holds entries in key order. The heads, refs, and values always have the same length, and
-// every slot past it is zero, so that the garbage collector can free what deleted entries used.
+// leaf holds entries in key order. The heads, refs, and values have the same length, and every slot
+// past it is zero, so that the garbage collector can free what deleted entries used.
 //
 // The bytes in the buffer never change, and only one leaf can append to a buffer. Any other leaf
 // that shares it has a slice with no spare capacity. Keys that the map returned can therefore
@@ -51,7 +50,7 @@ type leaf[V any] struct {
 	small        bool // the slices grow and do not belong to a fixedLeaf
 }
 
-// fixedLeaf is a leaf and its arrays in one allocation. The slices of the leaf point into them.
+// fixedLeaf is a leaf and the arrays that its slices point into, so it must not be copied by value.
 type fixedLeaf[V any] struct {
 	leaf[V]
 	headArray  [maxEntries]uint64
@@ -78,8 +77,7 @@ func newSmallLeaf[V any](owner *owner, capacity int) *leaf[V] {
 	}
 }
 
-// newBuffer returns an empty buffer for need bytes and a quarter more. The spare room keeps steady
-// deletes and inserts from copying the buffer each time.
+// newBuffer leaves a quarter spare, so steady deletes and inserts do not copy the buffer each time.
 func newBuffer(need int) []byte {
 	return make([]byte, 0, need+need/4)
 }
@@ -100,8 +98,8 @@ func copyLeaf[V any](source *leaf[V], owner *owner) *leaf[V] {
 	return result
 }
 
-// convertToFixed returns a fixed-size leaf with the entries of a small leaf. If source belongs to
-// owner, the caller must drop it, because the result takes over the spare room in its buffer.
+// convertToFixed takes over the spare room in the buffer if source belongs to owner. The caller
+// must then drop source.
 func convertToFixed[V any](source *leaf[V], owner *owner) *leaf[V] {
 	result := newFixedLeaf[V](owner)
 	result.fillFrom(source)
@@ -111,8 +109,7 @@ func convertToFixed[V any](source *leaf[V], owner *owner) *leaf[V] {
 	return result
 }
 
-// fillFrom gives an empty leaf the entries of source. Its slice of the buffer has no spare
-// capacity, so an append copies the buffer.
+// fillFrom requires an empty l. It clips the shared buffer, so that an append by l copies it.
 func (l *leaf[V]) fillFrom(source *leaf[V]) {
 	l.buffer = slices.Clip(source.buffer)
 	l.longKeys = slices.Clone(source.longKeys)
@@ -123,7 +120,6 @@ func (l *leaf[V]) fillFrom(source *leaf[V]) {
 	l.prefixLength = source.prefixLength
 }
 
-// newLeafFromRange returns a fixed-size leaf with the entries of source in [from, to).
 func newLeafFromRange[V any](source *leaf[V], from, to int, owner *owner) *leaf[V] {
 	result := newFixedLeaf[V](owner)
 	result.buffer = newBuffer(source.inlineBytes(from, to))
@@ -132,8 +128,7 @@ func newLeafFromRange[V any](source *leaf[V], from, to int, owner *owner) *leaf[
 	return result
 }
 
-// mergeLeaves returns a fixed-size leaf with the entries of left followed by those of right. It
-// only reads the two leaves.
+// mergeLeaves only reads left and right, which other maps can share.
 func mergeLeaves[V any](left, right *leaf[V], owner *owner) *leaf[V] {
 	result := newFixedLeaf[V](owner)
 	result.buffer = newBuffer(left.liveBytes + right.liveBytes)
@@ -143,8 +138,7 @@ func mergeLeaves[V any](left, right *leaf[V], owner *owner) *leaf[V] {
 	return result
 }
 
-// key returns the key at index without a copy. The string stays valid after any later change,
-// because the memory it points to never changes.
+// key does not copy. The string stays valid after any later change, because its bytes never change.
 func (l *leaf[V]) key(index int) string {
 	ref := l.refs[index]
 	switch ref.length {
@@ -158,7 +152,7 @@ func (l *leaf[V]) key(index int) string {
 	}
 }
 
-// find returns the index of key, or the index where it belongs. The leaf must not be empty.
+// find returns the index where key is or belongs. The leaf must not be empty.
 func (l *leaf[V]) find(key string) (index int, found bool) {
 	prefix := l.key(0)[:l.prefixLength]
 	if !strings.HasPrefix(key, prefix) {
@@ -184,8 +178,7 @@ func (l *leaf[V]) find(key string) (index int, found bool) {
 	return low, false
 }
 
-// countBelow returns the number of keys in the leaf that are less than key, or at most key if
-// orEqual is set. The leaf must not be empty.
+// countBelow requires a leaf that is not empty.
 func (l *leaf[V]) countBelow(key string, orEqual bool) int {
 	count, found := l.find(key)
 	if found && orEqual {
@@ -194,7 +187,7 @@ func (l *leaf[V]) countBelow(key string, orEqual bool) int {
 	return count
 }
 
-// insertAt adds an entry at index. The leaf must have fewer than maxEntries entries.
+// insertAt requires a leaf with fewer than maxEntries entries.
 func (l *leaf[V]) insertAt(index int, key string, value V) {
 	if len(l.heads) == cap(l.heads) {
 		l.growSlots()
@@ -214,7 +207,7 @@ func (l *leaf[V]) insertAt(index int, key string, value V) {
 	l.heads[index] = head(key[l.prefixLength:])
 }
 
-// growSlots doubles the capacity of a small leaf.
+// growSlots is only for a small leaf, because a fixed-size one has room for maxEntries.
 func (l *leaf[V]) growSlots() {
 	capacity := min(2*cap(l.heads), maxEntries)
 	l.heads = append(make([]uint64, 0, capacity), l.heads...)
@@ -222,7 +215,6 @@ func (l *leaf[V]) growSlots() {
 	l.values = append(make([]V, 0, capacity), l.values...)
 }
 
-// storeKey copies key into the leaf's storage.
 func (l *leaf[V]) storeKey(key string) keyRef {
 	if !isInline(key) {
 		return l.storeLongKey(strings.Clone(key))
@@ -253,7 +245,6 @@ func (l *leaf[V]) appendInlineKey(key string) keyRef {
 	return ref
 }
 
-// rebuildBuffer moves the live keys to a new buffer with room for extra more bytes.
 func (l *leaf[V]) rebuildBuffer(extra int) {
 	buffer := newBuffer(l.liveBytes + extra)
 	if len(l.buffer) == l.liveBytes {
@@ -272,7 +263,6 @@ func (l *leaf[V]) rebuildBuffer(extra int) {
 	l.buffer = buffer
 }
 
-// removeAt removes the entry at index and returns its value.
 func (l *leaf[V]) removeAt(index int) V {
 	removed := l.values[index]
 	ref := l.refs[index]
@@ -299,8 +289,8 @@ func (l *leaf[V]) removeAt(index int) V {
 	return removed
 }
 
-// truncate drops the entries from count on. It builds a new buffer and a new list of long keys, so
-// that the leaf does not keep the dropped keys alive.
+// truncate builds a new buffer and list of long keys, so that the leaf does not keep the dropped
+// keys alive.
 func (l *leaf[V]) truncate(count int) {
 	clear(l.heads[count:])
 	clear(l.refs[count:])
@@ -322,7 +312,6 @@ func (l *leaf[V]) truncate(count int) {
 	l.resetPrefix()
 }
 
-// inlineBytes returns the number of buffer bytes that the entries in [from, to) use.
 func (l *leaf[V]) inlineBytes(from, to int) int {
 	total := 0
 	for _, ref := range l.refs[from:to] {
@@ -333,9 +322,8 @@ func (l *leaf[V]) inlineBytes(from, to int) int {
 	return total
 }
 
-// appendEntries adds the entries of source in [from, to) after the last entry. The buffer must
-// have room for them, and the caller must call resetPrefix afterward. Long keys are not cloned,
-// because their memory never changes.
+// appendEntries requires room in the buffer, and the caller must call resetPrefix afterward. It
+// does not clone long keys, because their memory never changes.
 func (l *leaf[V]) appendEntries(source *leaf[V], from, to int) {
 	for i := from; i < to; i++ {
 		key := source.key(i)
@@ -352,8 +340,7 @@ func (l *leaf[V]) appendEntries(source *leaf[V], from, to int) {
 	l.heads = l.heads[:len(l.refs)]
 }
 
-// updatePrefix recomputes the prefix after the first or last key changed. The heads depend only on
-// the length of the prefix. If it changed, updatePrefix recomputes all of them and returns true.
+// updatePrefix recomputes every head, and returns true, only if the prefix length changed.
 func (l *leaf[V]) updatePrefix() bool {
 	length := commonPrefixLength(l.key(0), l.key(len(l.refs)-1))
 	if length == l.prefixLength {
@@ -363,7 +350,6 @@ func (l *leaf[V]) updatePrefix() bool {
 	return true
 }
 
-// resetPrefix recomputes the prefix and every head.
 func (l *leaf[V]) resetPrefix() {
 	l.setPrefixLength(commonPrefixLength(l.key(0), l.key(len(l.refs)-1)))
 }
@@ -375,15 +361,13 @@ func (l *leaf[V]) setPrefixLength(length int) {
 	}
 }
 
-// openSlot makes slots one longer, within its capacity, and moves the elements from index on up by
-// one. The caller must store a value at index.
+// openSlot requires spare capacity, and the caller must store a value at index.
 func openSlot[T any](slots []T, index int) []T {
 	slots = slots[:len(slots)+1]
 	copy(slots[index+1:], slots[index:])
 	return slots
 }
 
-// closeSlot removes the element at index and clears the slot that this frees.
 func closeSlot[T any](slots []T, index int) []T {
 	last := len(slots) - 1
 	copy(slots[index:], slots[index+1:])

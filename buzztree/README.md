@@ -62,7 +62,7 @@ Use `buzztree` when you need string keys in order and you search or scan them, e
 Choose something else in these cases, based on the [benchmarks](#measurements) with tenant keys:
 
 - If you do not need order, use a Go map. In a map of 1 million keys, its lookups and random inserts are more than four times as fast.
-- If your maps are small, [`tidwall/btree`](https://github.com/tidwall/btree) scans maps of 10 and 1,000 keys about 2.1 and 1.7 times as fast, and builds a map of 10 keys about twice as fast. Its lookups are slower than those of `buzztree` at both sizes.
+- If your maps are small, [`tidwall/btree`](https://github.com/tidwall/btree) scans maps of 10 and 1,000 keys about 2.1 and 1.7 times as fast, and builds a map of 10 keys about 1.7 times as fast. Its lookups are slower than those of `buzztree` at both sizes.
 - If allocation rate matters, note that random inserts allocate 318 bytes per key in total, against 71 for `tidwall/btree`, which keeps the caller's key instead of copying it. Sorted inserts allocate 89 against 52.
 - If you delete most of a large map and keep the rest, a map that lost 90% of its keys keeps 142 bytes per remaining key, against 96 for `tidwall/btree`.
 - If random inserts or writes after a clone dominate, [`statedb/part`](https://github.com/cilium/statedb) is faster.

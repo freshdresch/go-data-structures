@@ -81,6 +81,9 @@ type Alarm[T any] struct {
 // An alarm fires less than one tick after its deadline, plus the time that it takes to wake the
 // goroutines. It can be up to two ticks late if its tick has begun before Run learns of it.
 //
+// It can be later still while Run moves a crowd of alarms, as [Wheel.Advance] describes. If one
+// subscriber has very many alarms with deadlines close together, give it its own dispatcher.
+//
 // A longer tick usually uses less CPU time, but not always, so measure with your own load.
 func NewDispatcher[T any](tick time.Duration) *Dispatcher[T] {
 	wheel := New[*Alarm[T]](time.Now(), tick)
@@ -225,7 +228,8 @@ func (d *Dispatcher[T]) fireDue(now time.Time) {
 	d.wheel.Advance(now)
 	for timer := range d.wheel.Due() {
 		alarm := timer.Value
-		// The requested tick can be a later one that the wheel has not seen yet.
+		// Store before adding, or the subscriber could take the entry and drop the alarm. The
+		// requested tick would be wrong here, because it can be one that the wheel has not seen yet.
 		alarm.fired.Store(int64(alarm.applied))
 		_, wasEmpty := alarm.subscriber.fired.add(&alarm.firedEntry)
 		if wasEmpty {

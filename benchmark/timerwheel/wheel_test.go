@@ -18,8 +18,8 @@ const (
 	// By this simulated time, the initial spread of deadlines no longer shapes the firing rate.
 	fireWarmup = 90 * time.Second
 
-	wheelTick = 100 * time.Microsecond
-	pollStep  = 100 * time.Nanosecond
+	wheelTick  = 100 * time.Microsecond
+	crowdDelay = 5 * time.Minute
 )
 
 var liveCounts = []int{100, 10_000, 1_000_000}
@@ -134,27 +134,84 @@ func BenchmarkFire(b *testing.B) {
 }
 
 func BenchmarkPoll(b *testing.B) {
+	steps := []struct {
+		name string
+		step time.Duration
+	}{
+		{name: "100ns", step: 100 * time.Nanosecond},
+		{name: "tick", step: wheelTick},
+	}
 	for _, live := range liveCounts {
 		b.Run(liveName(live), func(b *testing.B) {
-			start := time.Now()
-			pending := newLiveWheel(newRand(), start, wheelTick, live)
-			now := start
-			b.ReportAllocs()
-			for b.Loop() {
-				now = now.Add(pollStep)
-				if !now.Before(pending.earliest) {
-					b.StopTimer()
-					pending = newLiveWheel(newRand(), start, wheelTick, live)
-					now = start.Add(pollStep)
-					b.StartTimer()
-				}
-
-				pending.wheel.Advance(now)
-				for range pending.wheel.Due() {
-				}
+			for _, setting := range steps {
+				b.Run("step="+setting.name, func(b *testing.B) {
+					benchmarkPoll(b, live, setting.step)
+				})
 			}
 		})
 	}
+}
+
+// benchmarkPoll moves the time forward by step on each pass, and never far enough to fire a timer.
+func benchmarkPoll(
+	b *testing.B,
+	live int,
+	step time.Duration,
+) {
+	start := time.Now()
+	pending := newLiveWheel(newRand(), start, wheelTick, live)
+	now := start
+	b.ReportAllocs()
+	for b.Loop() {
+		now = now.Add(step)
+		if !now.Before(pending.earliest) {
+			b.StopTimer()
+			pending = newLiveWheel(newRand(), start, wheelTick, live)
+			now = start.Add(step)
+			b.StartTimer()
+		}
+
+		pending.wheel.Advance(now)
+		for range pending.wheel.Due() {
+		}
+	}
+}
+
+// BenchmarkCrowdedAdvance reports the longest of the calls that bring a crowd of timers, which are
+// due within a second of each other, close to their deadlines. None of the calls fires a timer.
+func BenchmarkCrowdedAdvance(b *testing.B) {
+	const live = 1_000_000
+	var longest time.Duration
+	for b.Loop() {
+		longest = max(longest, longestCrowdedAdvance(live))
+	}
+	b.ReportMetric(float64(longest.Nanoseconds()), "longest-ns")
+	b.ReportMetric(0, "ns/op")
+}
+
+func longestCrowdedAdvance(live int) time.Duration {
+	start := time.Now()
+	crowdStart := start.Add(crowdDelay)
+	rng := newRand()
+	wheel := timerwheel.New[struct{}](start, wheelTick)
+	timers := make([]*timerwheel.Timer[struct{}], live)
+	for i := range timers {
+		timers[i] = new(timerwheel.Timer[struct{}])
+	}
+	// Timers that were set in the order of their addresses are much faster to move.
+	for _, i := range rng.Perm(live) {
+		wheel.Set(timers[i], crowdStart.Add(randomDuration(rng, time.Second)))
+	}
+
+	var longest time.Duration
+	next, _ := wheel.Next()
+	for next.Before(crowdStart) {
+		began := time.Now()
+		wheel.Advance(next)
+		longest = max(longest, time.Since(began))
+		next, _ = wheel.Next()
+	}
+	return longest
 }
 
 func liveName(live int) string {

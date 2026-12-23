@@ -219,6 +219,20 @@ func TestBreakSignalsReady(t *testing.T) {
 	})
 }
 
+func TestPanicInLoopLeavesTheRest(t *testing.T) {
+	t.Parallel()
+	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {
+		subscriber, _ := setFired(t, dispatcher, 3)
+		assert.Panics(t, func() {
+			for range subscriber.Take() {
+				panic("loop body failed")
+			}
+		})
+		require.True(t, isReady(subscriber))
+		assert.Len(t, slices.Collect(subscriber.Take()), 2)
+	})
+}
+
 func TestBreakLeavesTheRest(t *testing.T) {
 	t.Parallel()
 	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {

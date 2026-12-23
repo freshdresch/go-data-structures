@@ -220,7 +220,7 @@ func TestNextSkipsEmptyTimeAndStoppedTimers(t *testing.T) {
 
 func TestPollingDoesNotAllocate(t *testing.T) {
 	if testing.CoverMode() != "" {
-		t.Skip("coverage counters can keep the compiler from inlining Due")
+		t.Skip("coverage counters can keep the compiler from inlining Due and Take")
 	}
 
 	wheel := timerwheel.New[int](start, tick)
@@ -237,6 +237,14 @@ func TestPollingDoesNotAllocate(t *testing.T) {
 	})
 	assert.Zero(t, allocations)
 	assert.Equal(t, 101, fired, "AllocsPerRun makes one more call first")
+
+	subscriber := timerwheel.NewDispatcher[int](tick).Subscribe()
+	allocations = testing.AllocsPerRun(100, func() {
+		for range subscriber.Take() {
+			fired++
+		}
+	})
+	assert.Zero(t, allocations)
 }
 
 func TestKeptTimerHoldsNoOther(t *testing.T) {

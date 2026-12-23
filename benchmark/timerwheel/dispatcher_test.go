@@ -25,8 +25,12 @@ const (
 	moveCalls  = 20_000
 	movedAhead = 30 * time.Millisecond
 
-	backlogDue     = 300 * time.Millisecond
-	backlogSetters = 4
+	// moveStep makes every call move the deadline to another tick, because a move within a tick does
+	// nothing in a dispatcher.
+	moveStep = time.Millisecond
+
+	lonelyDelay     = 300 * time.Millisecond
+	alarmsPerSetter = 10_000
 )
 
 type firingLoad struct {
@@ -114,11 +118,14 @@ func BenchmarkMoveFromOthers(b *testing.B) {
 	}
 	for _, pace := range paces {
 		b.Run("pace="+pace.name, func(b *testing.B) {
+			b.Run("impl=Nothing", func(b *testing.B) {
+				benchmarkMoves(b, pace.duration, newIdleMovers)
+			})
 			b.Run("impl=TimerReset", func(b *testing.B) {
 				benchmarkMoves(b, pace.duration, newTimerMovers)
 			})
 			b.Run("impl=Dispatcher", func(b *testing.B) {
-				benchmarkMoves(b, pace.duration, func() ([]func(), func()) {
+				benchmarkMoves(b, pace.duration, func() ([]func(time.Duration), func()) {
 					return newAlarmMovers(b)
 				})
 			})
@@ -126,13 +133,15 @@ func BenchmarkMoveFromOthers(b *testing.B) {
 	}
 }
 
-func BenchmarkBacklog(b *testing.B) {
-	for _, waiting := range []int{0, 10_000, 100_000, 1_000_000} {
-		b.Run(fmt.Sprintf("waiting=%d", waiting), func(b *testing.B) {
+// BenchmarkFireWhileOthersSet reports how late one alarm is while other goroutines keep setting
+// distant alarms without a pause.
+func BenchmarkFireWhileOthersSet(b *testing.B) {
+	for _, setters := range []int{0, 4} {
+		b.Run(fmt.Sprintf("setters=%d", setters), func(b *testing.B) {
 			var total time.Duration
 			runs := 0
 			for b.Loop() {
-				total += lateBehindBacklog(b, waiting)
+				total += lateWhileOthersSet(b, setters)
 				runs++
 			}
 
@@ -419,13 +428,18 @@ func waitForDeliveries(
 	}
 }
 
-func newTimerMovers() ([]func(), func()) {
+// newIdleMovers shows what the measurement itself costs.
+func newIdleMovers() ([]func(time.Duration), func()) {
+	return slices.Repeat([]func(time.Duration){func(time.Duration) {}}, movers), func() {}
+}
+
+func newTimerMovers() ([]func(time.Duration), func()) {
 	timers := make([]*time.Timer, movers)
-	moves := make([]func(), movers)
+	moves := make([]func(time.Duration), movers)
 	for i := range moves {
 		timers[i] = time.AfterFunc(movedAhead, ignoreFiring)
-		moves[i] = func() {
-			timers[i].Reset(movedAhead)
+		moves[i] = func(delay time.Duration) {
+			timers[i].Reset(delay)
 		}
 	}
 	return moves, func() {
@@ -433,13 +447,13 @@ func newTimerMovers() ([]func(), func()) {
 	}
 }
 
-func newAlarmMovers(b *testing.B) ([]func(), func()) {
+func newAlarmMovers(b *testing.B) ([]func(time.Duration), func()) {
 	dispatcher, stop := startDispatcher[struct{}](b, wheelTick)
-	moves := make([]func(), movers)
+	moves := make([]func(time.Duration), movers)
 	for i := range moves {
 		alarm := dispatcher.Subscribe().NewAlarm(struct{}{})
-		moves[i] = func() {
-			alarm.Set(time.Now().Add(movedAhead))
+		moves[i] = func(delay time.Duration) {
+			alarm.Set(time.Now().Add(delay))
 		}
 	}
 	return moves, stop
@@ -448,7 +462,7 @@ func newAlarmMovers(b *testing.B) ([]func(), func()) {
 func benchmarkMoves(
 	b *testing.B,
 	pace time.Duration,
-	newMovers func() ([]func(), func()),
+	newMovers func() ([]func(time.Duration), func()),
 ) {
 	var took []time.Duration
 	var cpu time.Duration
@@ -470,7 +484,7 @@ func benchmarkMoves(
 // timeMoves calls each move on its own goroutine, and returns the time of every call and the CPU
 // time that the process used meanwhile.
 func timeMoves(
-	moves []func(),
+	moves []func(time.Duration),
 	pace time.Duration,
 ) ([]time.Duration, time.Duration) {
 	took := make([]time.Duration, len(moves)*moveCalls)
@@ -481,8 +495,9 @@ func timeMoves(
 		callers.Go(func() {
 			<-release
 			for call := range own {
+				delay := movedAhead + time.Duration(call%2)*moveStep
 				began := time.Now()
-				move()
+				move(delay)
 				own[call] = time.Since(began)
 				spin(began, pace)
 			}
@@ -508,40 +523,28 @@ func spin(
 	}
 }
 
-// lateBehindBacklog returns how late one alarm arrives while other goroutines set many others.
-func lateBehindBacklog(
+// lateWhileOthersSet returns how late one alarm arrives while setters goroutines set other alarms.
+func lateWhileOthersSet(
 	b *testing.B,
-	waiting int,
+	setters int,
 ) time.Duration {
 	dispatcher, stop := startDispatcher[struct{}](b, wheelTick)
 	defer stop()
 
-	release := make(chan struct{})
-	var setters sync.WaitGroup
-	for range backlogSetters {
-		subscriber := dispatcher.Subscribe()
-		alarms := make([]*timerwheel.Alarm[struct{}], waiting/backlogSetters)
-		for i := range alarms {
-			alarms[i] = subscriber.NewAlarm(struct{}{})
-		}
-		setters.Go(func() {
-			<-release
-			for _, alarm := range alarms {
-				alarm.Set(time.Now().Add(nearestDelay))
-			}
+	fired := make(chan struct{})
+	var others sync.WaitGroup
+	defer others.Wait()
+	defer close(fired)
+	for range setters {
+		others.Go(func() {
+			setUntil(fired, dispatcher.Subscribe())
 		})
 	}
-	defer setters.Wait()
 
 	subscriber := dispatcher.Subscribe()
-	alarm := subscriber.NewAlarm(struct{}{})
-	runtime.GC()
-
-	deadline := time.Now().Add(backlogDue)
-	alarm.Set(deadline)
-	close(release)
-
-	expired := time.After(backlogDue + lostAfter)
+	deadline := time.Now().Add(lonelyDelay)
+	subscriber.NewAlarm(struct{}{}).Set(deadline)
+	expired := time.After(lonelyDelay + lostAfter)
 	for {
 		select {
 		case <-subscriber.Ready():
@@ -554,6 +557,26 @@ func lateBehindBacklog(
 				b.Fatalf("the alarm fired %v early", -late)
 			}
 			return late
+		}
+	}
+}
+
+func setUntil(
+	done <-chan struct{},
+	subscriber *timerwheel.Subscriber[struct{}],
+) {
+	alarms := make([]*timerwheel.Alarm[struct{}], alarmsPerSetter)
+	for i := range alarms {
+		alarms[i] = subscriber.NewAlarm(struct{}{})
+	}
+	for {
+		for _, alarm := range alarms {
+			alarm.Set(time.Now().Add(nearestDelay))
+		}
+		select {
+		case <-done:
+			return
+		default:
 		}
 	}
 }

@@ -66,8 +66,8 @@ type level[T any] struct {
 }
 
 // New returns an empty wheel. It panics unless tick is positive. Deadlines round up to a multiple
-// of tick after start, so a timer is due less than one tick after its deadline, unless the wheel
-// had already reached the deadline when it was set.
+// of tick after start, so Due returns a timer if Advance is called one tick after its deadline,
+// unless the wheel had already reached the deadline when it was set.
 //
 // A longer tick usually uses less CPU time, but not always, so measure with your own load.
 //
@@ -307,8 +307,8 @@ func (l *level[T]) take(slot int64) *Timer[T] {
 	return first
 }
 
-// unmarkUntilUsed returns the first slot after current that holds a timer. It relies on the current
-// slot not being marked, because its position would stand for the slot that is slotCount ahead.
+// unmarkUntilUsed returns the first slot after current that holds a timer. The current slot must be
+// empty, because the search does not reach its position.
 func (l *level[T]) unmarkUntilUsed(current int64) (int64, bool) {
 	slot := current + 1
 	for slot < current+slotCount {

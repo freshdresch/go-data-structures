@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -61,10 +62,11 @@ func (c *keyCache) keys(tb testing.TB, size int) []string {
 	return keys
 }
 
-// load stores the first half of keys in empty and returns it.
+// load stores copies of the first half of keys in empty and returns it. Lookups then use other
+// memory than the stored keys, as in most programs.
 func load(empty orderedMap, keys []string) orderedMap {
 	for i, key := range keys[:len(keys)/2] {
-		empty.set(key, i)
+		empty.set(strings.Clone(key), i)
 	}
 	return empty
 }

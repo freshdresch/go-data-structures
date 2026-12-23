@@ -17,8 +17,6 @@ const (
 
 	maxInlineKeySize = 256
 	longKeyMarker    = maxInlineKeySize + 1
-
-	maxBufferSize = maxEntries * maxInlineKeySize * 5 / 4
 )
 
 // owner identifies the map that may write to a node in place. It must not be empty, because Go
@@ -27,6 +25,9 @@ type owner struct{ _ byte }
 
 // keyRef locates a key in the buffer, or at index offset of longKeys if length is longKeyMarker.
 type keyRef struct{ offset, length uint16 }
+
+// maxBufferSize is one of the size classes of Go, so emptyBuffer never returns more than this.
+const maxBufferSize = maxEntries * maxInlineKeySize * 5 / 4
 
 // This fails to compile if the largest key buffer outgrows a keyRef.
 const _ = uint16(maxBufferSize)

@@ -18,6 +18,9 @@ const (
 
 	maxInlineKeySize = 256
 	longKeyMarker    = maxInlineKeySize + 1
+
+	// maxBufferGrowthPercent limits a buffer sized for growth, relative to the bytes it must hold.
+	maxBufferGrowthPercent = 150
 )
 
 // owner identifies the map that may write to a node in place. It must not be empty, because Go
@@ -75,10 +78,16 @@ func newSmallLeaf[V any](owner *owner, capacity int) *leaf[V] {
 	}
 }
 
-// newBuffer returns an empty buffer for need bytes and a quarter more. The spare room keeps steady
-// deletes and inserts from copying the buffer each time.
-func newBuffer(need int) []byte {
-	return make([]byte, 0, need+need/4)
+// The spare quarter keeps steady deletes and inserts from copying the buffer each time.
+func sizeWithSpareQuarter(need int) int {
+	return need + need/4
+}
+
+// sizeForGrowth assumes that the keys to come are as long on average as the count keys in need.
+func sizeForGrowth(need, count, slots int) int {
+	limit := need * maxBufferGrowthPercent / 100
+	fullLeaf := need * slots / count
+	return max(sizeWithSpareQuarter(need), min(limit, fullLeaf))
 }
 
 func isInline(key string) bool {
@@ -123,17 +132,17 @@ func (l *leaf[V]) fillFrom(source *leaf[V]) {
 // newLeafFromRange returns a fixed-size leaf with the entries of source in [from, to).
 func newLeafFromRange[V any](source *leaf[V], from, to int, owner *owner) *leaf[V] {
 	result := newFixedLeaf[V](owner)
-	result.buffer = newBuffer(source.inlineBytes(from, to))
+	size := sizeForGrowth(source.inlineBytes(from, to), to-from, maxEntries)
+	result.buffer = make([]byte, 0, size)
 	result.appendEntries(source, from, to)
 	result.resetPrefix()
 	return result
 }
 
-// mergeLeaves returns a fixed-size leaf with the entries of left followed by those of right. It
-// only reads the two leaves.
+// mergeLeaves only reads left and right, because other maps can share them.
 func mergeLeaves[V any](left, right *leaf[V], owner *owner) *leaf[V] {
 	result := newFixedLeaf[V](owner)
-	result.buffer = newBuffer(left.liveBytes + right.liveBytes)
+	result.buffer = make([]byte, 0, sizeWithSpareQuarter(left.liveBytes+right.liveBytes))
 	result.appendEntries(left, 0, len(left.heads))
 	result.appendEntries(right, 0, len(right.heads))
 	result.resetPrefix()
@@ -219,14 +228,19 @@ func (l *leaf[V]) growSlots() {
 	l.values = append(make([]V, 0, capacity), l.values...)
 }
 
-// storeKey copies key into the leaf's storage.
 func (l *leaf[V]) storeKey(key string) keyRef {
 	if !isInline(key) {
 		return l.storeLongKey(strings.Clone(key))
 	}
 
 	if cap(l.buffer)-len(l.buffer) < len(key) {
-		l.rebuildBuffer(len(key))
+		need := l.liveBytes + len(key)
+		size := sizeForGrowth(need, len(l.heads)+1, cap(l.heads))
+		// After deletes, the map may keep its size and never grow into more room.
+		if len(l.buffer) > l.liveBytes {
+			size = sizeWithSpareQuarter(need)
+		}
+		l.rebuildBuffer(size)
 	}
 	return l.appendInlineKey(key)
 }
@@ -250,9 +264,9 @@ func (l *leaf[V]) appendInlineKey(key string) keyRef {
 	return ref
 }
 
-// rebuildBuffer moves the live keys to a new buffer with room for extra more bytes.
-func (l *leaf[V]) rebuildBuffer(extra int) {
-	buffer := newBuffer(l.liveBytes + extra)
+// rebuildBuffer moves the live keys to a new buffer. Its size must fit them and any key to add.
+func (l *leaf[V]) rebuildBuffer(size int) {
+	buffer := make([]byte, 0, size)
 	if len(l.buffer) == l.liveBytes {
 		l.buffer = append(buffer, l.buffer...)
 		return
@@ -269,7 +283,6 @@ func (l *leaf[V]) rebuildBuffer(extra int) {
 	l.buffer = buffer
 }
 
-// removeAt removes the entry at index and returns its value.
 func (l *leaf[V]) removeAt(index int) V {
 	removed := l.values[index]
 	ref := l.refs[index]
@@ -291,13 +304,12 @@ func (l *leaf[V]) removeAt(index int) V {
 
 	deadBytes := len(l.buffer) - l.liveBytes
 	if 2*deadBytes > len(l.buffer) {
-		l.rebuildBuffer(0)
+		l.rebuildBuffer(sizeWithSpareQuarter(l.liveBytes))
 	}
 	return removed
 }
 
-// truncate drops the entries from count on. It builds a new buffer and a new list of long keys, so
-// that the leaf does not keep the dropped keys alive.
+// truncate also rebuilds the key storage, so that the leaf does not keep the dropped keys alive.
 func (l *leaf[V]) truncate(count int) {
 	clear(l.heads[count:])
 	clear(l.refs[count:])
@@ -315,7 +327,7 @@ func (l *leaf[V]) truncate(count int) {
 	}
 
 	l.liveBytes = l.inlineBytes(0, count)
-	l.rebuildBuffer(0)
+	l.rebuildBuffer(sizeForGrowth(l.liveBytes, count, cap(l.heads)))
 	l.resetPrefix()
 }
 

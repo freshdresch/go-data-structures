@@ -1,0 +1,159 @@
+package timerwheel
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testTick = time.Millisecond
+
+func countRequests(dispatcher *Dispatcher[int]) int {
+	count := 0
+	requests := dispatcher.requests.takeAll()
+	for requests.removeOldest() != nil {
+		count++
+	}
+	return count
+}
+
+// startAsleep returns a dispatcher whose Run sleeps until an alarm that is an hour away.
+func startAsleep(t *testing.T) *Dispatcher[int] {
+	t.Helper()
+	dispatcher := NewDispatcher[int](testTick)
+	dispatcher.Subscribe().NewAlarm(0).Set(time.Now().Add(time.Hour))
+	go func() {
+		assert.ErrorIs(t, dispatcher.Run(t.Context()), context.Canceled)
+	}()
+	synctest.Wait()
+	return dispatcher
+}
+
+func TestRequestsThatCanWaitDoNotWakeRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dispatcher := startAsleep(t)
+		subscriber := dispatcher.Subscribe()
+		moved, stopped, unset := subscriber.NewAlarm(0), subscriber.NewAlarm(1), subscriber.NewAlarm(2)
+		moved.Set(time.Now().Add(time.Minute))
+		stopped.Set(time.Now().Add(time.Minute))
+		synctest.Wait()
+		require.True(t, dispatcher.requests.isEmpty())
+
+		moved.Set(time.Now().Add(2 * time.Minute))
+		stopped.Stop()
+		unset.Stop()
+		synctest.Wait()
+		assert.Equal(t, 2, countRequests(dispatcher))
+	})
+}
+
+func TestRunAppliesManyWaitingRequests(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dispatcher := startAsleep(t)
+		subscriber := dispatcher.Subscribe()
+		deadline := time.Now().Add(2 * time.Hour)
+		for value := range maxWaiting - 1 {
+			subscriber.NewAlarm(value).Set(deadline)
+		}
+		synctest.Wait()
+		require.EqualValues(t, maxWaiting-1, dispatcher.waiting.Load())
+
+		subscriber.NewAlarm(0).Set(deadline)
+		synctest.Wait()
+		assert.Zero(t, dispatcher.waiting.Load())
+		assert.True(t, dispatcher.requests.isEmpty())
+	})
+}
+
+func TestRunReturnsWhileRequestsArrive(t *testing.T) {
+	t.Parallel()
+	const subscriberCount = 4
+	dispatcher := NewDispatcher[int](testTick)
+	early := dispatcher.Subscribe()
+	early.NewAlarm(7).Set(dispatcher.clock.start)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- dispatcher.Run(ctx) }()
+	<-early.Ready()
+
+	var producers sync.WaitGroup
+	producing, stopProducing := context.WithCancel(t.Context())
+	defer stopProducing()
+	for range subscriberCount {
+		alarm := dispatcher.Subscribe().NewAlarm(0)
+		producers.Go(func() {
+			for producing.Err() == nil {
+				alarm.Set(time.Now())
+				alarm.Stop()
+			}
+		})
+	}
+	cancel()
+	require.ErrorIs(t, <-stopped, context.Canceled)
+	stopProducing()
+	producers.Wait()
+	assert.LessOrEqual(t, countRequests(dispatcher), subscriberCount)
+	assert.Equal(t, []int{7}, slices.Collect(early.Take()))
+
+	early.NewAlarm(0).Set(time.Now())
+	assert.True(t, dispatcher.requests.isEmpty())
+}
+
+func TestMoveBetweenApplyingAndFiring(t *testing.T) {
+	t.Parallel()
+	dispatcher := NewDispatcher[int](testTick)
+	subscriber := dispatcher.Subscribe()
+	alarm := subscriber.NewAlarm(0)
+	alarm.Set(dispatcher.clock.timeAt(5))
+	dispatcher.applyRequests()
+	alarm.Set(dispatcher.clock.timeAt(9))
+
+	dispatcher.fireDue(dispatcher.clock.timeAt(5))
+	assert.Empty(t, slices.Collect(subscriber.Take()), "alarm is early")
+
+	dispatcher.applyRequests()
+	dispatcher.fireDue(dispatcher.clock.timeAt(9))
+	assert.Equal(t, []int{0}, slices.Collect(subscriber.Take()))
+}
+
+func TestRequestBeforeRunPublishesKeepsItAwake(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dispatcher := NewDispatcher[int](testTick)
+		subscriber := dispatcher.Subscribe()
+		subscriber.NewAlarm(0).Set(dispatcher.clock.timeAt(100))
+		dispatcher.applyRequests()
+		subscriber.NewAlarm(1).Set(dispatcher.clock.timeAt(1))
+		require.Empty(t, dispatcher.wake, "Run is awake")
+
+		dispatcher.sleepUnlessRequested(t.Context(), time.NewTimer(0), dispatcher.publishNext())
+		assert.Zero(t, time.Since(dispatcher.clock.start))
+	})
+}
+
+// Run takes a request before its producer counts it, and sleeps while others reach the limit.
+func TestRequestCountsBeforeItReadsPublishedTick(t *testing.T) {
+	t.Parallel()
+	dispatcher := NewDispatcher[int](testTick)
+	subscriber := dispatcher.Subscribe()
+	subscriber.NewAlarm(0).Set(dispatcher.clock.timeAt(1))
+	added := dispatcher.addRequest(subscriber.NewAlarm(1), notSet)
+	dispatcher.applyRequests()
+	dispatcher.publishNext()
+	for value := range maxWaiting {
+		subscriber.NewAlarm(value).Set(dispatcher.clock.timeAt(2))
+	}
+	require.Empty(t, dispatcher.wake)
+
+	dispatcher.countAndWake(notSet, added)
+	assert.Len(t, dispatcher.wake, 1)
+}

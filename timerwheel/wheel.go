@@ -194,6 +194,18 @@ func (w *Wheel[T]) takeDue(yield func(*Timer[T]) bool) {
 	}
 }
 
+// stopAll stops every timer that is not due yet.
+func (w *Wheel[T]) stopAll() {
+	for index := range w.levels {
+		slots := &w.levels[index].slots
+		for position := range slots {
+			for slots[position] != nil {
+				w.unlink(slots[position])
+			}
+		}
+	}
+}
+
 // emptyCurrentSlots moves the timers of every slot that starts at the current tick to the due list
 // or to a later slot.
 func (w *Wheel[T]) emptyCurrentSlots() {

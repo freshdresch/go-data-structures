@@ -3,7 +3,9 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "timerwheel",
     srcs = [
+        "dispatcher.go",
         "doc.go",
+        "queue.go",
         "tick.go",
         "wheel.go",
     ],
@@ -13,7 +15,11 @@ go_library(
 
 go_test(
     name = "timerwheel_test",
-    srcs = ["wheel_test.go"],
+    srcs = [
+        "dispatcher_internal_test.go",
+        "dispatcher_test.go",
+        "wheel_test.go",
+    ],
     embed = [":timerwheel"],
     deps = [
         "@com_github_stretchr_testify//assert:assert",

@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	maxChildren = 64 // children of an inner node
+	maxChildren = 32 // children of an inner node
 
 	// A smaller inner node merges with a neighbor if the result has at most maxMergedChildren.
 	minChildren       = maxChildren / 4

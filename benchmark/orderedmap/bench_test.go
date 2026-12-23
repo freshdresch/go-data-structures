@@ -20,9 +20,8 @@ const (
 	// short sequence that repeats, and lookups in small maps then look faster than they are.
 	minProbes = 1 << 20
 
-	// Sorted inserts of this many keys fill the last leaf and the last inner node of a buzztree
-	// with 64 entries per node. The size means nothing special for the other implementations.
-	edgeFullSize = 4096
+	// This many sorted keys fill the last leaf and the root of a buzztree (64 entries, 32 children).
+	edgeFullSize = 2048
 
 	// writtenValue marks the entries that a benchmark writes to a map made by build, whose own
 	// values are never negative.

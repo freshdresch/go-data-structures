@@ -24,8 +24,9 @@ func (*noCopy) Unlock() {}
 
 // Timer is one timer. The zero value is ready to pass to [Wheel.Set].
 //
-// While it is pending, it must not be copied, moved in memory, or passed to another wheel. Growing
-// a slice of timers moves them, which go vet does not report.
+// While it is pending, it must not be copied, overwritten, moved in memory, or passed to another
+// wheel, or the wheel loses timers silently. Stop it before you reset a struct that holds it or
+// grow a slice of timers, because go vet reports neither.
 type Timer[T any] struct {
 	_ noCopy
 
@@ -60,18 +61,24 @@ type Wheel[T any] struct {
 // level holds a run of slots. Each slot of level l covers slotCount^l ticks.
 type level[T any] struct {
 	slots [slotCount]*Timer[T]
-	// marked has a bit for each slot. The bit of an empty slot can be set, but never the reverse.
+	// marked has a bit for each slot. A slot that holds a timer is always marked, and one whose
+	// timers were stopped stays marked until firstUsedAfter meets it.
 	marked [slotCount / wordBits]uint64
 }
 
-// New returns an empty wheel. Deadlines round up to a multiple of tick after start, so a timer is
-// due less than one tick after its deadline. It panics unless tick is positive.
+// New returns an empty wheel. It panics unless tick is positive. Deadlines round up to a multiple
+// of tick after start, so a timer is due less than one tick after its deadline, unless the wheel
+// had already reached the deadline when it was set.
 //
 // A longer tick usually uses less CPU time, but not always, so measure with your own load.
 //
 // Every time passed to the wheel must be within the range of a [time.Duration] from start, which
-// is about 292 years, except that a deadline can be later. Do not use the zero [time.Time] as
-// start, because the present is then out of range and no timer fires.
+// is about 292 years, except that a deadline can be later. The zero [time.Time] is out of range of
+// the present, so a wheel that starts there does not work.
+//
+// Take start and every other time from [time.Now], or compute them from such a time. If one has no
+// monotonic reading, because it was parsed or truncated, timers fire early or late when the wall
+// clock is changed.
 func New[T any](start time.Time, tick time.Duration) *Wheel[T] {
 	if tick <= 0 {
 		panic("timerwheel: tick must be positive")
@@ -84,9 +91,6 @@ func New[T any](start time.Time, tick time.Duration) *Wheel[T] {
 
 // Set starts timer, or moves its deadline if it is pending. A deadline that has passed fires at
 // the next tick.
-//
-// Take deadline from [time.Now], or compute it from such a time. One without a monotonic reading,
-// such as a parsed one, fires early or late if the wall clock is changed.
 func (w *Wheel[T]) Set(timer *Timer[T], deadline time.Time) {
 	w.setTicks(timer, w.clock.deadlineTicks(deadline))
 }
@@ -103,6 +107,9 @@ func (w *Wheel[T]) Stop(timer *Timer[T]) bool {
 
 // Advance moves the wheel to now. Loop over [Wheel.Due] afterward to get the timers that are due.
 // If now is not later than in the last call, no other timer becomes due.
+//
+// Advance skips empty time, but it moves distant timers closer in groups. When many timers have
+// deadlines close together, one call can move all of them, even if none is due yet.
 func (w *Wheel[T]) Advance(now time.Time) {
 	w.advanceTo(w.clock.elapsedTicks(now))
 }
@@ -122,7 +129,7 @@ func (w *Wheel[T]) Due() iter.Seq[*Timer[T]] {
 
 // Next returns when to call [Wheel.Advance] again, or false if no timer is pending. The time is
 // never later than the first tick at which a timer becomes due, but it can be earlier. While due
-// timers remain from a loop that ended early, it is the current tick, which has passed.
+// timers have not been returned yet, it is the current tick, which has passed.
 func (w *Wheel[T]) Next() (time.Time, bool) {
 	next, ok := w.nextTicks()
 	if !ok {
@@ -190,7 +197,7 @@ func (w *Wheel[T]) takeDue(yield func(*Timer[T]) bool) {
 // emptyCurrentSlots moves the timers of every slot that starts at the current tick to the due list
 // or to a later slot.
 func (w *Wheel[T]) emptyCurrentSlots() {
-	for index := levelCount - 1; index >= 0; index-- {
+	for index := range w.levels {
 		slot := slotAt(w.current, index)
 		if slotStart(slot, index) != w.current {
 			continue
@@ -209,12 +216,12 @@ func (w *Wheel[T]) emptyCurrentSlots() {
 	}
 }
 
-// nextSlotStart returns the start of the first marked slot, which can be empty.
+// nextSlotStart returns the start of the first slot that holds a timer.
 func (w *Wheel[T]) nextSlotStart() (ticks, bool) {
 	var earliest ticks
 	found := false
 	for index := range w.levels {
-		slot, ok := w.levels[index].firstMarkedAfter(slotAt(w.current, index))
+		slot, ok := w.levels[index].firstUsedAfter(slotAt(w.current, index))
 		if !ok {
 			continue
 		}
@@ -287,26 +294,38 @@ func (l *level[T]) mark(slot int64) **Timer[T] {
 
 // take empties slot and returns its first timer.
 func (l *level[T]) take(slot int64) *Timer[T] {
+	l.unmark(slot)
 	position := slot % slotCount
-	l.marked[position/wordBits] &^= 1 << (position % wordBits)
 	first := l.slots[position]
 	l.slots[position] = nil
 	return first
 }
 
-// firstMarkedAfter relies on the current slot not being marked, because its position would stand
+// firstUsedAfter returns the first slot after current that holds a timer, and unmarks the empty
+// slots before it. It relies on the current slot not being marked, because its position would stand
 // for the slot that is slotCount ahead.
-func (l *level[T]) firstMarkedAfter(current int64) (int64, bool) {
+func (l *level[T]) firstUsedAfter(current int64) (int64, bool) {
 	slot := current + 1
 	for slot < current+slotCount {
 		position := slot % slotCount
 		word := l.marked[position/wordBits] >> (position % wordBits)
-		if word != 0 {
-			return slot + int64(bits.TrailingZeros64(word)), true
+		if word == 0 {
+			slot += wordBits - position%wordBits
+			continue
 		}
-		slot += wordBits - position%wordBits
+
+		slot += int64(bits.TrailingZeros64(word))
+		if l.slots[slot%slotCount] != nil {
+			return slot, true
+		}
+		l.unmark(slot)
 	}
 	return 0, false
+}
+
+func (l *level[T]) unmark(slot int64) {
+	position := slot % slotCount
+	l.marked[position/wordBits] &^= 1 << (position % wordBits)
 }
 
 // slotAt returns the number of the slot that holds count at the level with this index.

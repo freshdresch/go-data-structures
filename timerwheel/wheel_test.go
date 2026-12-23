@@ -190,9 +190,39 @@ func TestNextStaysInRangeOfDuration(t *testing.T) {
 func TestNewRejectsTick(t *testing.T) {
 	t.Parallel()
 	assert.Panics(t, func() { timerwheel.New[int](start, 0) })
+	assert.Panics(t, func() { timerwheel.New[int](start, -tick) })
+}
+
+func TestNextSkipsEmptyTimeAndStoppedTimers(t *testing.T) {
+	t.Parallel()
+	wheel := timerwheel.New[int](start, tick)
+	var distant timerwheel.Timer[int]
+	wheel.Set(&distant, start.Add(time.Hour))
+	for index := range int64(10_000) {
+		var stopped timerwheel.Timer[int]
+		wheel.Set(&stopped, timeOf(index))
+		wheel.Stop(&stopped)
+	}
+
+	const levels = 4
+	for range levels {
+		next, ok := wheel.Next()
+		require.True(t, ok)
+		wheel.Advance(next)
+		for timer := range wheel.Due() {
+			assert.Same(t, &distant, timer)
+			assert.Equal(t, start.Add(time.Hour), next)
+			return
+		}
+	}
+	assert.Fail(t, "Next stopped at more than one slot for each level")
 }
 
 func TestPollingDoesNotAllocate(t *testing.T) {
+	if testing.CoverMode() != "" {
+		t.Skip("coverage counters can keep the compiler from inlining Due")
+	}
+
 	wheel := timerwheel.New[int](start, tick)
 	var timer timerwheel.Timer[int]
 	now := start

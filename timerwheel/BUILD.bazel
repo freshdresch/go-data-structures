@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "timerwheel",
+    srcs = [
+        "doc.go",
+        "tick.go",
+        "wheel.go",
+    ],
+    importpath = "github.com/freshdresch/go-data-structures/timerwheel",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "timerwheel_test",
+    srcs = ["wheel_test.go"],
+    embed = [":timerwheel"],
+    deps = [
+        "@com_github_stretchr_testify//assert:assert",
+        "@com_github_stretchr_testify//require:require",
+    ],
+    visibility = ["//:__subpackages__"],
+)

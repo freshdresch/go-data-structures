@@ -10,7 +10,7 @@ const (
 	maxEntries = 64 // entries in a leaf
 
 	// A smaller leaf merges with a neighbor if the result has at most maxMergedEntries.
-	minEntries       = maxEntries / 4
+	minEntries       = maxEntries * 3 / 8
 	maxMergedEntries = maxEntries * 3 / 4
 
 	smallLeafCapacity = 4 // entries that a new small leaf has room for

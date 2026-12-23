@@ -106,7 +106,7 @@ func TestMergeLimits(t *testing.T) {
 				t.Run("sum above the limit", func(t *testing.T) {
 					testMerge(t, level, shrinking, small, fitting+1, false)
 				})
-				t.Run("smaller one at the minimum", func(t *testing.T) {
+				t.Run("shrinking one at the minimum", func(t *testing.T) {
 					testMerge(t, level, shrinking, small+1, fitting-1, false)
 				})
 			})
@@ -144,7 +144,8 @@ func testMerge(
 func TestSmallNodeStaysBetweenLargeNeighbors(t *testing.T) {
 	for _, level := range mergeLevels() {
 		t.Run(level.name, func(t *testing.T) {
-			small := level.minSize - 1
+			// A right neighbor below minSize would merge with the last node during setup.
+			small := min(level.minSize-1, level.maxMergedSize-level.minSize+1)
 			rightNeighbor := level.maxMergedSize - small + 1
 			last := level.maxMergedSize - rightNeighbor
 			require.Positive(t, last)

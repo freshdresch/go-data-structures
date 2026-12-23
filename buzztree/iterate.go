@@ -140,20 +140,8 @@ func (c *cursor[K, V]) index() int {
 	return c.from
 }
 
-// advance moves past the entry with the key last, which was just yielded. If the map changed
-// since the last search, it searches again from that key.
-func (c *cursor[K, V]) advance(last string) {
-	isUnchanged := c.source.root == c.root && c.source.changes == c.changes
-	if !isUnchanged {
-		c.seekPast(last)
-		return
-	}
-
-	if c.backward {
-		c.to--
-	} else {
-		c.from++
-	}
+func (c *cursor[K, V]) isStale() bool {
+	return c.source.root != c.root || c.source.changes != c.changes
 }
 
 func (c *cursor[K, V]) seekPast(last string) {
@@ -190,7 +178,15 @@ func (s MapSpan[K, V]) entries(backward bool) iter.Seq2[K, V] {
 				if !yield(K(key), current.leaf.values[index]) {
 					return
 				}
-				current.advance(key)
+
+				switch {
+				case current.isStale():
+					current.seekPast(key)
+				case backward:
+					current.to--
+				default:
+					current.from++
+				}
 			}
 			if !current.nextLeaf() {
 				return
@@ -261,7 +257,8 @@ func (s MapSpan[K, V]) Backward() iter.Seq2[K, V] {
 }
 
 // Keys and Values have loops of their own. Building them on entries would add a call for each
-// entry, and Keys would read every value without yielding it.
+// entry, and Keys would read every value without yielding it. Each loop writes out the step after
+// yield, because a shared method for it is too large for the compiler to inline.
 
 // Keys returns an iterator over the keys of the span in order. The map may change during
 // iteration, as described for [Map.All].
@@ -277,7 +274,12 @@ func (s MapSpan[K, V]) Keys() iter.Seq[K] {
 				if !yield(K(key)) {
 					return
 				}
-				current.advance(key)
+
+				if current.isStale() {
+					current.seekPast(key)
+				} else {
+					current.from++
+				}
 			}
 			if !current.nextLeaf() {
 				return
@@ -299,7 +301,12 @@ func (s MapSpan[K, V]) Values() iter.Seq[V] {
 				if !yield(current.leaf.values[index]) {
 					return
 				}
-				current.advance(key)
+
+				if current.isStale() {
+					current.seekPast(key)
+				} else {
+					current.from++
+				}
 			}
 			if !current.nextLeaf() {
 				return

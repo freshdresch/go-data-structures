@@ -1,6 +1,7 @@
 package buzztree
 
 import (
+	"fmt"
 	"iter"
 	"slices"
 	"strings"
@@ -360,29 +361,56 @@ func TestScanAllocationsDoNotGrow(t *testing.T) {
 	assert.Equal(t, scan(100), scan(size))
 }
 
-// A search again always changes a bound, so unchanged bounds show that the cursor did not search.
-func TestCursorStepsInsideLeafOfUnchangedMap(t *testing.T) {
-	for _, backward := range []bool{false, true} {
+func TestIterationOfUnchangedMapDoesNotSearch(t *testing.T) {
+	var ascending, descending []string
+	for i := range maxEntries {
+		ascending = append(ascending, sortedKey(i))
+		descending = append(descending, sortedKey(maxEntries-1-i))
+	}
+	tests := []struct {
+		name string
+		want []string
+		loop func(tree *Map[string, int], visit func(key string))
+	}{
+		{"All", ascending, func(tree *Map[string, int], visit func(key string)) {
+			for key := range tree.All() {
+				visit(key)
+			}
+		}},
+		{"Backward", descending, func(tree *Map[string, int], visit func(key string)) {
+			for key := range tree.Backward() {
+				visit(key)
+			}
+		}},
+		{"Keys", ascending, func(tree *Map[string, int], visit func(key string)) {
+			for key := range tree.Keys() {
+				visit(key)
+			}
+		}},
+		{"Values", ascending, func(tree *Map[string, int], visit func(key string)) {
+			for value := range tree.Values() {
+				visit(sortedKey(value))
+			}
+		}},
+	}
+	for _, tc := range tests {
 		for _, replaces := range []bool{false, true} {
-			tree := newSortedMap(2 * maxEntries)
-			current := newCursor(tree.span(), backward)
-			before := current
-			key := current.leaf.key(current.index())
-			if replaces {
-				tree.Set(key, -1)
-			}
-
-			current.advance(key)
-
-			wantFrom, wantTo := before.from+1, before.to
-			if backward {
-				wantFrom, wantTo = before.from, before.to-1
-			}
-			message := []any{"backward %t, replaces %t", backward, replaces}
-			assert.Equal(t, wantFrom, current.from, message...)
-			assert.Equal(t, wantTo, current.to, message...)
-			assert.Equal(t, before.low, current.low, message...)
-			assert.Equal(t, before.high, current.high, message...)
+			t.Run(fmt.Sprintf("%s/replaces=%t", tc.name, replaces), func(t *testing.T) {
+				tree := newSortedMap(maxEntries)
+				var seen []string
+				visit := func(key string) {
+					if len(seen) == 0 {
+						if replaces {
+							tree.Set(key, -1)
+						}
+						// A search slices a key with this length and panics. A step does not read it.
+						(*leaf[int])(tree.root).prefixLength = -1
+					}
+					seen = append(seen, key)
+				}
+				assert.NotPanics(t, func() { tc.loop(tree, visit) })
+				assert.Equal(t, tc.want, seen)
+			})
 		}
 	}
 }

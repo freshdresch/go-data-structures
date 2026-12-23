@@ -25,7 +25,10 @@ const (
 type owner struct{ _ byte }
 
 // keyRef locates a key. When length is longKeyMarker, offset is an index into leaf.longKeys.
-type keyRef struct{ offset, length uint32 }
+type keyRef struct{ offset, length uint16 }
+
+// This fails to compile if the largest buffer of newBuffer or splitForAppend outgrows a keyRef.
+const _ = uint16(maxEntries * maxInlineKeySize * 5 / 4)
 
 // leaf holds entries in key order. The heads, refs, and values always have the same length, and
 // every slot past it is zero, so that the garbage collector can free what deleted entries used.
@@ -239,12 +242,12 @@ func (l *leaf[V]) storeLongKey(key string) keyRef {
 		l.longKeys = append(l.longKeys, "")
 	}
 	l.longKeys[place] = key
-	return keyRef{offset: uint32(place), length: longKeyMarker}
+	return keyRef{offset: uint16(place), length: longKeyMarker}
 }
 
 // appendInlineKey requires room for key in the buffer.
 func (l *leaf[V]) appendInlineKey(key string) keyRef {
-	ref := keyRef{offset: uint32(len(l.buffer)), length: uint32(len(key))}
+	ref := keyRef{offset: uint16(len(l.buffer)), length: uint16(len(key))}
 	l.buffer = append(l.buffer, key...)
 	l.liveBytes += len(key)
 	return ref
@@ -263,7 +266,7 @@ func (l *leaf[V]) rebuildBuffer(extra int) {
 			continue
 		}
 		key := l.key(i)
-		l.refs[i].offset = uint32(len(buffer))
+		l.refs[i].offset = uint16(len(buffer))
 		buffer = append(buffer, key...)
 	}
 	l.buffer = buffer
@@ -340,7 +343,7 @@ func (l *leaf[V]) appendEntries(source *leaf[V], from, to int) {
 		if isInline(key) {
 			ref = l.appendInlineKey(key)
 		} else {
-			ref = keyRef{offset: uint32(len(l.longKeys)), length: longKeyMarker}
+			ref = keyRef{offset: uint16(len(l.longKeys)), length: longKeyMarker}
 			l.longKeys = append(l.longKeys, key)
 		}
 		l.refs = append(l.refs, ref)

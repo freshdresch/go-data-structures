@@ -215,7 +215,7 @@ func (c *checker[K, V]) checkKeyStorage(node *leaf[V]) {
 	c.t.Helper()
 	var inline []keyRef
 	liveBytes := 0
-	usedPlaces := make(map[uint32]bool)
+	usedPlaces := make(map[uint16]bool)
 	for _, ref := range node.refs {
 		if ref.length != longKeyMarker {
 			inline = append(inline, ref)
@@ -229,7 +229,7 @@ func (c *checker[K, V]) checkKeyStorage(node *leaf[V]) {
 	}
 
 	for place, key := range node.longKeys {
-		if usedPlaces[uint32(place)] != (len(key) > maxInlineKeySize) {
+		if usedPlaces[uint16(place)] != (len(key) > maxInlineKeySize) {
 			c.failf("place %d for a long key holds %d bytes", place, len(key))
 		}
 	}

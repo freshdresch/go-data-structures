@@ -25,8 +25,8 @@ const (
 	moveCalls  = 20_000
 	movedAhead = 30 * time.Millisecond
 
-	// moveStep makes every call move the deadline to another tick, because a move within a tick does
-	// nothing in a dispatcher.
+	// moveStep makes every call move the deadline to another tick, by turns later and earlier,
+	// because a move within a tick does nothing in a dispatcher.
 	moveStep = time.Millisecond
 
 	lonelyDelay     = 300 * time.Millisecond

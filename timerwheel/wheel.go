@@ -69,15 +69,16 @@ type level[T any] struct {
 // of tick after start, so Due returns a timer if Advance is called one tick after its deadline,
 // unless the wheel had already reached the deadline when it was set.
 //
-// A longer tick usually uses less CPU time, but not always, so measure with your own load.
+// A shorter tick means less delay. A longer one can use less CPU time, but does not always, so
+// measure with your own load.
 //
 // Every time passed to the wheel must be within the range of a [time.Duration] from start, which
 // is about 292 years, except that a deadline can be later. The zero [time.Time] is out of range of
 // the present, so a wheel that starts there does not work.
 //
-// Take start and every other time from [time.Now], or compute them from such a time. If one has no
-// monotonic reading, because it was parsed or truncated, timers fire early or late when the wall
-// clock is changed.
+// Compute start and every other time as [time.Now] plus a duration. UTC, Local, In, AddDate, Round,
+// Truncate, and parsing give a time without a monotonic reading. With such a time, timers fire
+// early or late when the wall clock is changed.
 func New[T any](start time.Time, tick time.Duration) *Wheel[T] {
 	if tick <= 0 {
 		panic("timerwheel: tick must be positive")

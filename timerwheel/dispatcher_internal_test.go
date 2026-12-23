@@ -128,6 +128,30 @@ func changeUntil(done <-chan struct{}, subscriber *Subscriber[int], started *syn
 	}
 }
 
+func TestFiringAndTakingDoNotAllocate(t *testing.T) {
+	if testing.CoverMode() != "" {
+		t.Skip("coverage counters can keep the compiler from inlining Take")
+	}
+
+	dispatcher := NewDispatcher[int](testTick)
+	subscriber := dispatcher.Subscribe()
+	alarm := subscriber.NewAlarm(1)
+	now := dispatcher.clock.start
+	taken := 0
+	allocations := testing.AllocsPerRun(100, func() {
+		now = now.Add(testTick)
+		alarm.Set(now)
+		dispatcher.applyRequests()
+		dispatcher.fireDue(now.Add(testTick))
+		for value := range subscriber.Take() {
+			taken += value
+		}
+		now = now.Add(testTick)
+	})
+	assert.Zero(t, allocations)
+	assert.Equal(t, 101, taken, "AllocsPerRun makes one more call first")
+}
+
 func TestMoveBetweenApplyingAndFiring(t *testing.T) {
 	t.Parallel()
 	dispatcher := NewDispatcher[int](testTick)

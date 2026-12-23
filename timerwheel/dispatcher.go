@@ -81,10 +81,11 @@ type Alarm[T any] struct {
 // An alarm fires less than one tick after its deadline, plus the time that it takes to wake the
 // goroutines. It can be up to two ticks late if its tick has begun before Run learns of it.
 //
-// It can be later still while Run moves a crowd of alarms, as [Wheel.Advance] describes. If one
-// subscriber has very many alarms with deadlines close together, give it its own dispatcher.
+// It can be later still while Run moves a crowd of alarms, as [Wheel.Advance] describes. If very
+// many alarms have deadlines close together, spread them over several dispatchers.
 //
-// A longer tick usually uses less CPU time, but not always, so measure with your own load.
+// A shorter tick means less delay. A longer one can use less CPU time, but does not always, so
+// measure with your own load.
 func NewDispatcher[T any](tick time.Duration) *Dispatcher[T] {
 	wheel := New[*Alarm[T]](time.Now(), tick)
 	return &Dispatcher[T]{
@@ -154,8 +155,8 @@ func (s *Subscriber[T]) Take() iter.Seq[T] {
 // Set starts the alarm, or moves its deadline. After a move, [Subscriber.Take] does not return the
 // alarm for the old deadline. A deadline that has passed fires as soon as possible.
 //
-// Take deadline from [time.Now], or compute it from such a time. If it has no monotonic reading,
-// because it was parsed or truncated, the alarm fires early or late when the wall clock is changed.
+// Compute deadline as [time.Now] plus a duration. A time without a monotonic reading makes the
+// alarm fire early or late when the wall clock is changed. [New] lists the methods that drop it.
 //
 // After [Dispatcher.Run] has returned, the alarm does not fire.
 func (a *Alarm[T]) Set(deadline time.Time) {

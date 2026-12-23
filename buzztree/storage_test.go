@@ -65,6 +65,15 @@ func TestLongKeysReusePlaces(t *testing.T) {
 	assert.Len(t, (*leaf[int])(tree.root).longKeys, size)
 }
 
+func TestSmallLeafBufferStaysWithinLimit(t *testing.T) {
+	var tree Map[string, int]
+	for i := range maxEntries {
+		position := sortedKey(i)
+		tree.Set(strings.Repeat("k", maxInlineKeySize-len(position))+position, i)
+	}
+	checkMap(t, &tree)
+}
+
 func TestStoredStringsHaveOwnMemory(t *testing.T) {
 	t.Run("long key", func(t *testing.T) {
 		var tree Map[string, int]

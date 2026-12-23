@@ -253,7 +253,7 @@ func (c *checker[K, V]) checkKeyStorage(node *leaf[V]) {
 	if 2*(len(node.buffer)-liveBytes) > len(node.buffer) {
 		c.failf("%d of %d bytes in the buffer are live", liveBytes, len(node.buffer))
 	}
-	if cap(node.buffer) > maxEntries*maxInlineKeySize*5/4 {
+	if cap(node.buffer) > maxBufferSize {
 		c.failf("the buffer has a capacity of %d", cap(node.buffer))
 	}
 }

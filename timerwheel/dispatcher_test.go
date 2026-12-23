@@ -95,6 +95,20 @@ func TestAlarmFiresAtRoundedDeadline(t *testing.T) {
 	}
 }
 
+func TestPassedDeadlineFires(t *testing.T) {
+	t.Parallel()
+	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {
+		subscriber, alarms := setFired(t, dispatcher, 1)
+		assert.Len(t, slices.Collect(subscriber.Take()), 1)
+
+		for _, passed := range []time.Duration{0, 3 * tick} {
+			alarms[0].Set(time.Now().Add(-passed))
+			<-subscriber.Ready()
+			assert.Equal(t, []int{0}, slices.Collect(subscriber.Take()))
+		}
+	})
+}
+
 func TestDistantAlarmDoesNotFire(t *testing.T) {
 	t.Parallel()
 	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {
@@ -190,6 +204,18 @@ func TestLoopBodyStopsAndMovesAlarms(t *testing.T) {
 		time.Sleep(2 * tick)
 		require.True(t, isReady(subscriber))
 		assert.Equal(t, []int{(returned[0] + 2) % 3}, slices.Collect(subscriber.Take()))
+	})
+}
+
+func TestBreakSignalsReady(t *testing.T) {
+	t.Parallel()
+	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {
+		subscriber, _ := setFired(t, dispatcher, 3)
+		for range subscriber.Take() {
+			break
+		}
+		require.True(t, isReady(subscriber))
+		assert.Len(t, slices.Collect(subscriber.Take()), 2)
 	})
 }
 

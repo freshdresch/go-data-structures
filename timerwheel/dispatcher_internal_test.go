@@ -42,7 +42,8 @@ func TestRequestsThatCanWaitDoNotWakeRun(t *testing.T) {
 		subscriber := dispatcher.Subscribe()
 		moved, stopped, unset := subscriber.NewAlarm(0), subscriber.NewAlarm(1), subscriber.NewAlarm(2)
 		moved.Set(time.Now().Add(time.Minute))
-		stopped.Set(time.Now().Add(time.Minute))
+		// Much earlier than moved, or this request could wait too.
+		stopped.Set(time.Now().Add(time.Second))
 		synctest.Wait()
 		require.True(t, dispatcher.requests.isEmpty())
 
@@ -85,27 +86,46 @@ func TestRunReturnsWhileRequestsArrive(t *testing.T) {
 	go func() { stopped <- dispatcher.Run(ctx) }()
 	<-early.Ready()
 
-	var producers sync.WaitGroup
-	producing, stopProducing := context.WithCancel(t.Context())
-	defer stopProducing()
+	var producers, producing sync.WaitGroup
+	producing.Add(subscriberCount)
+	runReturned := make(chan struct{})
 	for range subscriberCount {
-		alarm := dispatcher.Subscribe().NewAlarm(0)
 		producers.Go(func() {
-			for producing.Err() == nil {
-				alarm.Set(time.Now())
-				alarm.Stop()
-			}
+			changeUntil(runReturned, dispatcher.Subscribe(), &producing)
 		})
 	}
+	producing.Wait()
 	cancel()
 	require.ErrorIs(t, <-stopped, context.Canceled)
-	stopProducing()
+	close(runReturned)
 	producers.Wait()
 	assert.LessOrEqual(t, countRequests(dispatcher), subscriberCount)
 	assert.Equal(t, []int{7}, slices.Collect(early.Take()))
 
 	early.NewAlarm(0).Set(time.Now())
 	assert.True(t, dispatcher.requests.isEmpty())
+}
+
+// changeUntil sets and stops many alarms until done closes, and reports its first pass to started.
+func changeUntil(done <-chan struct{}, subscriber *Subscriber[int], started *sync.WaitGroup) {
+	alarms := make([]*Alarm[int], 64)
+	for index := range alarms {
+		alarms[index] = subscriber.NewAlarm(index)
+	}
+	for pass := 0; ; pass++ {
+		for _, alarm := range alarms {
+			alarm.Set(time.Now().Add(time.Hour))
+			alarm.Stop()
+		}
+		if pass == 0 {
+			started.Done()
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
 }
 
 func TestMoveBetweenApplyingAndFiring(t *testing.T) {

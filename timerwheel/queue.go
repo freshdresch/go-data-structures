@@ -39,7 +39,7 @@ func (q *queue[T]) isEmpty() bool {
 	return q.newest.Load() == nil
 }
 
-// takeAll empties the queue.
+// takeAll reverses the entries, because the queue links each one to the next older one.
 func (q *queue[T]) takeAll() list[T] {
 	var oldest *entry[T]
 	item := q.newest.Swap(nil)

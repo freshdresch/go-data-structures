@@ -43,7 +43,9 @@ type Dispatcher[T any] struct {
 // Subscriber hears when its alarms fire. Create it with [Dispatcher.Subscribe]. Use it and its
 // alarms from one goroutine at a time.
 //
-// A subscriber that is no longer needed stops its alarms, so that their memory can be freed.
+// A subscriber that is no longer needed stops its alarms and loops over [Subscriber.Take] once, so
+// that their memory can be freed. While the dispatcher sleeps, it still holds up to about 1,000
+// stopped alarms and their values, until it wakes for another alarm.
 type Subscriber[T any] struct {
 	_ noCopy
 
@@ -151,12 +153,15 @@ func (s *Subscriber[T]) Take() iter.Seq[T] {
 //
 // Take deadline from [time.Now], or compute it from such a time. If it has no monotonic reading,
 // because it was parsed or truncated, the alarm fires early or late when the wall clock is changed.
+//
+// After [Dispatcher.Run] has returned, the alarm does not fire.
 func (a *Alarm[T]) Set(deadline time.Time) {
 	a.change(a.subscriber.dispatcher.clock.deadlineTicks(deadline))
 }
 
 // Stop reports whether it kept the alarm from being returned. [Subscriber.Take] does not return a
-// stopped alarm until it is set again, and neither does a loop that is still running.
+// stopped alarm until it is set again, and neither does a loop that is still running. After
+// [Dispatcher.Run] has returned, Stop reports whether the alarm was still set.
 func (a *Alarm[T]) Stop() bool {
 	wasSet := a.current != notSet
 	a.change(notSet)
@@ -179,6 +184,7 @@ func (a *Alarm[T]) change(deadline ticks) {
 }
 
 func (d *Dispatcher[T]) addRequest(alarm *Alarm[T], deadline ticks) bool {
+	// Store before adding, or Run could take the entry and apply the tick of an earlier request.
 	alarm.requested.Store(int64(deadline))
 	added, _ := d.requests.add(&alarm.requestEntry)
 	return added
@@ -262,8 +268,8 @@ func (d *Dispatcher[T]) sleepUnlessRequested(
 	}
 }
 
-// finish leaves no alarm that refers to the wheel or to another alarm, so that one the program
-// keeps does not hold the others in memory. Alarms that fired can still be taken.
+// finish unlinks the alarms in the wheel and in requests, so that one the program keeps does not
+// hold the others in memory. Alarms that fired stay linked until their subscriber takes them.
 func (d *Dispatcher[T]) finish() {
 	// Publish first, so that requests stop arriving.
 	d.published.Store(int64(finished))

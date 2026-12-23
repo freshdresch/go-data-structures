@@ -50,7 +50,6 @@ type Wheel[T any] struct {
 
 	clock   tickClock
 	current ticks
-	pending int
 	levels  [levelCount]level[T]
 
 	due *Timer[T]
@@ -62,7 +61,7 @@ type Wheel[T any] struct {
 type level[T any] struct {
 	slots [slotCount]*Timer[T]
 	// marked has a bit for each slot. A slot that holds a timer is always marked, and one whose
-	// timers were stopped stays marked until firstUsedAfter meets it.
+	// timers were stopped stays marked until unmarkUntilUsed passes it.
 	marked [slotCount / wordBits]uint64
 }
 
@@ -153,17 +152,13 @@ func (w *Wheel[T]) setTicks(timer *Timer[T], deadline ticks) {
 
 	timer.deadline = deadline
 	w.place(timer)
-	w.pending++
 }
 
 func (w *Wheel[T]) nextTicks() (ticks, bool) {
 	if w.due != nil {
 		return w.current, true
 	}
-	if w.pending == 0 {
-		return 0, false
-	}
-	return w.nextSlotStart()
+	return w.findNextSlotStart()
 }
 
 func (w *Wheel[T]) advanceTo(now ticks) {
@@ -173,7 +168,7 @@ func (w *Wheel[T]) advanceTo(now ticks) {
 	}
 
 	for {
-		next, ok := w.nextSlotStart()
+		next, ok := w.findNextSlotStart()
 		if !ok || next > now {
 			break
 		}
@@ -183,7 +178,6 @@ func (w *Wheel[T]) advanceTo(now ticks) {
 	w.current = now
 }
 
-// takeDue removes each due timer before it yields it, until the due list is empty.
 func (w *Wheel[T]) takeDue(yield func(*Timer[T]) bool) {
 	for w.due != nil {
 		timer := w.due
@@ -228,12 +222,13 @@ func (w *Wheel[T]) emptyCurrentSlots() {
 	}
 }
 
-// nextSlotStart returns the start of the first slot that holds a timer.
-func (w *Wheel[T]) nextSlotStart() (ticks, bool) {
+// findNextSlotStart returns the start of the first slot that holds a timer, or false if no slot
+// does. It unmarks the empty slots that it passes.
+func (w *Wheel[T]) findNextSlotStart() (ticks, bool) {
 	var earliest ticks
 	found := false
 	for index := range w.levels {
-		slot, ok := w.levels[index].firstUsedAfter(slotAt(w.current, index))
+		slot, ok := w.levels[index].unmarkUntilUsed(slotAt(w.current, index))
 		if !ok {
 			continue
 		}
@@ -294,7 +289,6 @@ func (w *Wheel[T]) unlink(timer *Timer[T]) {
 
 	timer.next = nil
 	timer.link = nil
-	w.pending--
 }
 
 // mark sets the bit of slot and returns the address of the pointer to its first timer.
@@ -313,10 +307,9 @@ func (l *level[T]) take(slot int64) *Timer[T] {
 	return first
 }
 
-// firstUsedAfter returns the first slot after current that holds a timer, and unmarks the empty
-// slots before it. It relies on the current slot not being marked, because its position would stand
-// for the slot that is slotCount ahead.
-func (l *level[T]) firstUsedAfter(current int64) (int64, bool) {
+// unmarkUntilUsed returns the first slot after current that holds a timer. It relies on the current
+// slot not being marked, because its position would stand for the slot that is slotCount ahead.
+func (l *level[T]) unmarkUntilUsed(current int64) (int64, bool) {
 	slot := current + 1
 	for slot < current+slotCount {
 		position := slot % slotCount

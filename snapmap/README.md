@@ -1,6 +1,6 @@
 # snapmap
 
-`snapmap` provides `Map[K cmp.Ordered, V any]`, an in-memory ordered map for many goroutines. Writes to different parts of the key space run in parallel, and `Get` takes no lock. A scan sees the map as it was at one instant while writers go on, and so does a snapshot, which costs the same to take at any map size.
+`snapmap` provides `Map[K cmp.Ordered, V any]`, an in-memory ordered map for many goroutines. Writes to different parts of the key space run in parallel, and `Map.Get` takes no lock. A scan sees the map as it was at one instant while writers go on, and so does a snapshot, which costs the same to take at any map size.
 
 ```sh
 go get github.com/freshdresch/go-data-structures/snapmap
@@ -59,15 +59,16 @@ live: cherry 7
 
 ## When to use it
 
-Use `snapmap` when several goroutines on several cores write to one map and you also need keys in order, consistent scans, or snapshots. With 1 million keys on 11 cores, a write took 167 ns, and 932 ns with a [`tidwall/btree`](https://github.com/tidwall/btree) behind a `sync.RWMutex`.
+Use `snapmap` when several goroutines on several cores write to one large map, and you also need keys in order, consistent scans, or snapshots. With 1 million keys and 11 goroutines on 11 cores, it finished 5.3 million writes per second, and each call took about 2.1 µs. A [`tidwall/btree`](https://github.com/tidwall/btree) behind a `sync.RWMutex` finished 1.0 million, at about 10.6 µs for each call.
 
-Choose something else in these cases. All times are from the [measurements](#measurements), in nanoseconds per operation over all cores.
+Choose something else in these cases. The figures are from the [measurements](#measurements).
 
-- One goroutine or one core at a time uses the map. Use a B-tree behind a lock, or with no lock for one goroutine. On 1 core with 1 million keys, a write took 1,156 ns with `snapmap` and 803 ns with the locked B-tree, and a read took 788 ns and 643 ns.
+- One goroutine or one core uses the map. Use a B-tree, behind a lock if you need one. On 1 core with 1 million keys, a write took 1.2 µs with `snapmap` and 0.8 µs with the locked B-tree.
+- Writes are rare, and you mostly scan or take snapshots. Use a B-tree behind a lock. If long scans must not block writers, copy the tree under the lock and scan the copy, because that copy takes constant time. A scan of 10,000 entries took 40 µs on 1 core with `snapmap` and 24 µs with either B-tree.
+- You run very many short scans over the live map. Each one takes a snapshot of its own. On 11 cores, `snapmap` finished 1.8 million scans of one entry per second, and the locked B-tree 8.7 million. If your goroutines can share one `Snapshot`, `snapmap` finished 15 million.
+- The map is small, many goroutines write to it, and you do not need consistent scans. Use [`skipmap`](https://github.com/zhangyunhao116/skipmap). With 1,000 keys on 11 cores, it finished 17 million writes per second, and `snapmap` 7.5 million.
+- Your keys only grow. All inserts then go to the same small group of entries, and more cores do not help. On 11 cores, `snapmap` finished 3.2 million inserts in ascending order per second, and the locked B-tree 6.8 million.
 - You do not need keys in order. Use `sync.Map` or another concurrent hash map. None was measured here.
-- The map is small, many goroutines write to it, and you do not need consistent scans. Use [`skipmap`](https://github.com/zhangyunhao116/skipmap). With 1,000 keys on 11 cores, a write took 55 ns with `skipmap` and 151 ns with `snapmap`.
-- Your keys only grow. All inserts then go to the last leaf, and more cores do not help. On 11 cores, an insert in ascending order took 328 ns with `snapmap` and 157 ns with the locked B-tree.
-- You run very many short scans over the live map. Each one takes its own snapshot, so a scan of one entry took 578 ns on 11 cores. If your goroutines can share one `Snapshot`, the same scan took 61 ns.
 
 ## What it can do
 
@@ -106,7 +107,7 @@ The zero value of `Map` is an empty map. All methods of `Map` and `Snapshot` are
 
 ### Keys, values, and size
 
-- Store large values as pointers. A write copies up to 32 keys and values. With 1 million 35-byte string keys and `int` values, each write allocated about 410 bytes, against 11 for the locked B-tree.
+- Store large values as pointers. A write copies up to 32 keys and values. With 1 million 35-byte string keys and `int` values, a write that changed the map allocated about 550 bytes.
 - Values are copied by assignment. What a value points to is shared with every snapshot.
 - Clone a string key that is part of a large buffer, for example with `strings.Clone`. The map can keep a key after you delete it, and the key then keeps the whole buffer alive.
 - Keys are ordered as by `cmp.Compare`, so all NaN keys are one key, and so are `-0` and `+0`.
@@ -119,79 +120,87 @@ The entries are in leaves of up to 32 keys, and an immutable B+ tree index leads
 
 ## Measurements
 
-These figures compare `snapmap` with a `tidwall/btree` behind a `sync.RWMutex` (the locked B-tree) and with `skipmap`.
+These figures compare `snapmap` with `skipmap` v0.10.1 and with two uses of `tidwall/btree` v1.8.2. The locked B-tree is behind a `sync.RWMutex` and holds the read lock while it scans. The copied B-tree is the same, but it makes a constant-time copy under the write lock for each scan, so writers go on during the scan.
 
-- Machine: Apple M3 Pro with Go 1.27.5.
-- Entries: 35-byte string keys and `int` values.
-- Load: a map of N keys starts with N of 2N possible keys. Writes are half sets and half deletes, so the map keeps its size.
-- The locked B-tree holds the read lock while it scans.
-- Each time is the median of 5 rounds, in nanoseconds per operation over all cores. It is not the latency of one call.
-- Single rounds were up to about twice as slow, so treat differences under about 20% as ties.
-- linux/amd64 is not measured.
+- Machine: an Apple M3 Pro with 5 performance cores and 6 efficiency cores, and Go 1.27.5. linux/amd64 is not measured.
+- Entries: string keys of 35 bytes and `int` values.
+- Load: a map of N keys starts with N of 2N possible keys. Writes are half sets and half deletes, so the map keeps its size. About half of the reads and deletes do not find their key, so a quarter of the writes change nothing.
+- Units: the rows for several cores have one goroutine on each core, and count the calls that all of them finish together. To get the time of one call, divide the number of cores by that rate. For example, 11 cores that finish 5.3 million calls per second need about 2.1 µs for each.
+- Noise: each figure is the median of 5 rounds. Other programs ran on the machine at times. Two sets of runs of the same B-tree code differed by up to 14%, so treat differences under about 20% as ties.
 
 ### 1 million keys
 
-| Load | Map | 1 core | 4 cores | 11 cores |
+| Load | Map | 1 core, time of a call | 4 cores, calls per second | 11 cores, calls per second |
 |---|---|---|---|---|
-| Reads only | `snapmap` | 788 ns | 227 ns | 141 ns |
-| | Locked B-tree | 643 ns | 215 ns | 145 ns |
-| | `skipmap` | 1,701 ns | 449 ns | 224 ns |
-| 10% writes | `snapmap` | 795 ns | 239 ns | 112 ns |
-| | Locked B-tree | 769 ns | 750 ns | 754 ns |
-| | `skipmap` | 1,783 ns | 437 ns | 237 ns |
-| 50% writes | `snapmap` | 914 ns | 231 ns | 139 ns |
-| | Locked B-tree | 789 ns | 876 ns | 881 ns |
-| | `skipmap` | 1,773 ns | 453 ns | 228 ns |
-| Writes only | `snapmap` | 1,156 ns | 314 ns | 167 ns |
-| | Locked B-tree | 803 ns | 924 ns | 932 ns |
-| | `skipmap` | 2,053 ns | 527 ns | 269 ns |
-| 50% writes, 5% scans of 100 entries | `snapmap` | 1,068 ns | 263 ns | 205 ns |
-| | Locked B-tree | 740 ns | 950 ns | 939 ns |
-| Writes only, with a snapshot open | `snapmap` | 1,253 ns | 280 ns | 184 ns |
-| | Locked B-tree | 832 ns | 938 ns | 1,076 ns |
+| Reads only | `snapmap` | 732 ns | 5.1 million | 9.0 million |
+| | Locked B-tree | 662 ns | 5.6 million | 7.4 million |
+| | `skipmap` | 1,924 ns | 2.1 million | 4.1 million |
+| 10% writes | `snapmap` | 791 ns | 4.9 million | 8.6 million |
+| | Locked B-tree | 666 ns | 1.3 million | 1.3 million |
+| | `skipmap` | 2,134 ns | 1.8 million | 3.7 million |
+| 50% writes | `snapmap` | 962 ns | 4.0 million | 6.8 million |
+| | Locked B-tree | 831 ns | 1.1 million | 1.1 million |
+| | `skipmap` | 2,241 ns | 1.8 million | 3.3 million |
+| Writes only | `snapmap` | 1,184 ns | 3.1 million | 5.3 million |
+| | Locked B-tree | 840 ns | 1.0 million | 1.0 million |
+| | `skipmap` | 2,088 ns | 1.7 million | 4.1 million |
+| 50% writes, 5% scans of 100 entries | `snapmap` | 990 ns | 3.4 million | 4.5 million |
+| | Locked B-tree | 792 ns | 1.1 million | 1.0 million |
+| Writes only, with a snapshot open | `snapmap` | 1,062 ns | 3.3 million | 4.4 million |
+| | Locked B-tree | 842 ns | 1.0 million | 1.0 million |
 
-A B-tree that is copied under its lock before each scan lets writers go on during the scan. In the load with 5% scans, it took 1,454 ns on 11 cores, because writes after a copy have to copy nodes.
+With the copied B-tree, the load with 5% scans reached 0.70 million calls per second on 11 cores, because a write after a copy has to copy nodes.
 
 ### 1,000 keys
 
-| Load | Map | 1 core | 4 cores | 11 cores |
+| Load | Map | 1 core, time of a call | 4 cores, calls per second | 11 cores, calls per second |
 |---|---|---|---|---|
-| Reads only | `snapmap` | 90 ns | 24 ns | 13 ns |
-| | Locked B-tree | 86 ns | 51 ns | 115 ns |
-| | `skipmap` | 109 ns | 28 ns | 19 ns |
-| 10% writes | `snapmap` | 112 ns | 38 ns | 37 ns |
-| | Locked B-tree | 93 ns | 145 ns | 151 ns |
-| | `skipmap` | 121 ns | 35 ns | 21 ns |
-| Writes only | `snapmap` | 248 ns | 113 ns | 151 ns |
-| | Locked B-tree | 109 ns | 203 ns | 290 ns |
-| | `skipmap` | 172 ns | 59 ns | 55 ns |
+| Reads only | `snapmap` | 90 ns | 41 million | 75 million |
+| | Locked B-tree | 91 ns | 20 million | 9.2 million |
+| | `skipmap` | 119 ns | 33 million | 58 million |
+| 10% writes | `snapmap` | 106 ns | 28 million | 30 million |
+| | Locked B-tree | 92 ns | 7.9 million | 7.7 million |
+| | `skipmap` | 122 ns | 28 million | 46 million |
+| 50% writes | `snapmap` | 170 ns | 14 million | 13 million |
+| | Locked B-tree | 102 ns | 7.1 million | 7.0 million |
+| | `skipmap` | 160 ns | 20 million | 26 million |
+| Writes only | `snapmap` | 240 ns | 8.2 million | 7.5 million |
+| | Locked B-tree | 108 ns | 5.8 million | 4.0 million |
+| | `skipmap` | 178 ns | 16 million | 17 million |
 
-### Scans and ascending inserts
+### Scans
 
-The scans run over 200,000 keys. "Shared snapshot" means that all goroutines scan one `Snapshot`. The other `snapmap` rows scan the live map, which takes a snapshot for each scan.
+The scans run over 200,000 keys, and nothing writes to the map meanwhile. "Shared snapshot" means that all goroutines scan one `Snapshot`. The other `snapmap` rows scan the live map, which takes a snapshot for each scan.
 
-| Load | Map | 1 core | 11 cores |
+| Load | Map | 1 core, time of a call | 4 cores, calls per second | 11 cores, calls per second |
+|---|---|---|---|---|
+| Scan of 1 entry | `snapmap` | 611 ns | 2.0 million | 1.8 million |
+| | `snapmap`, shared snapshot | 435 ns | 8.8 million | 15 million |
+| | Locked B-tree | 415 ns | 8.9 million | 8.7 million |
+| | Copied B-tree | 477 ns | 3.0 million | 3.9 million |
+| Scan of 100 entries | `snapmap` | 1,257 ns | 1.5 million | 1.5 million |
+| | `snapmap`, shared snapshot | 1,115 ns | 3.9 million | 6.6 million |
+| | Locked B-tree | 764 ns | 5.3 million | 7.6 million |
+| | Copied B-tree | 761 ns | 2.3 million | 3.0 million |
+| Scan of 10,000 entries | `snapmap` | 40.5 µs | 0.10 million | 0.15 million |
+| | `snapmap`, shared snapshot | 39.4 µs | 0.10 million | 0.16 million |
+| | Locked B-tree | 24.2 µs | 0.16 million | 0.26 million |
+| | Copied B-tree | 23.7 µs | 0.16 million | 0.26 million |
+
+### Snapshots and ascending inserts
+
+| Load | Map | 1 core, time of a call | 11 cores, calls per second |
 |---|---|---|---|
-| Scan of 1 entry | `snapmap` | 586 ns | 578 ns |
-| | `snapmap`, shared snapshot | 391 ns | 61 ns |
-| | Locked B-tree | 390 ns | 123 ns |
-| Scan of 100 entries | `snapmap` | 1,057 ns | 686 ns |
-| | `snapmap`, shared snapshot | 947 ns | 146 ns |
-| | Locked B-tree | 862 ns | 173 ns |
-| Scan of 10,000 entries | `snapmap` | 39,210 ns | 6,772 ns |
-| | `snapmap`, shared snapshot | 39,930 ns | 6,991 ns |
-| | Locked B-tree | 25,960 ns | 5,022 ns |
-| Inserts in ascending order | `snapmap` | 322 ns | 328 ns |
-| | Locked B-tree | 105 ns | 157 ns |
-| | `skipmap` | 249 ns | 230 ns |
+| Take and close a snapshot, 1 million keys | `snapmap` | 58 ns | 3.8 million |
+| | Copied B-tree | 20 ns | 9.1 million |
+| Inserts in ascending order | `snapmap` | 326 ns | 3.2 million |
+| | Locked B-tree | 108 ns | 6.8 million |
+| | Copied B-tree | 110 ns | 6.8 million |
+| | `skipmap` | 248 ns | 5.3 million |
 
 ### Memory
 
-| Map | Memory per entry, with the key |
-|---|---|
-| `snapmap` | 79 B |
-| Locked B-tree | 85 B |
-| `skipmap` | 152 B |
+With 1 million entries inserted in random order, `snapmap` kept 79 bytes per entry, including the key. The B-tree kept 85, and `skipmap` 152.
 
 ## Run the benchmarks and tests
 
@@ -202,7 +211,7 @@ The [benchmarks](../benchmark/concurrentmap/bench_test.go) are in the benchmark 
 (cd benchmark && go test -run '^$' -bench '^BenchmarkMemory$' -benchtime 1x ./concurrentmap)
 ```
 
-The first command runs every load. The second reports memory, and only its `B/entry` column means something. The [package comment](../benchmark/concurrentmap/doc.go) says how to read the rows.
+The first command runs every load for about a second at each number of cores, which takes more than 25 minutes. The second reports memory, and only its `B/entry` column means something. The figures above come from fixed iteration counts, such as `-benchtime 500000x` for the mixed loads, and from a different `CONCURRENTMAP_SEED` in each round, so yours will differ somewhat. The [package comment](../benchmark/concurrentmap/doc.go) says how to read the rows.
 
 Run the tests from the repository root:
 

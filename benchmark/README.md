@@ -308,7 +308,7 @@ for it.
 
 The [`concurrentmap`](concurrentmap/doc.go) package compares [`snapmap`](../snapmap/README.md) with a `tidwall/btree` behind a `sync.RWMutex` and with `skipmap`. These benchmarks run with `go test`, not with `scripts/ring-compare-bench.sh`. The [`snapmap` guide](../snapmap/README.md#measurements) lists the results.
 
-From the repository root:
+From the repository root, this takes more than 25 minutes:
 
 ```bash
 (cd benchmark && go test -run '^$' -bench . -cpu 1,4,11 -count 5 -timeout 0 ./concurrentmap)

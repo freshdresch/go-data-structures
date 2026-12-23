@@ -195,7 +195,7 @@ Do not copy a set after first use, and do not modify it while iterating with `Al
 
 [`Map[K cmp.Ordered, V any]`](snapmap/map.go) is an ordered map for many goroutines. Writes to different parts of the key space run in parallel, `Get` takes no lock, and scans and snapshots see the map as it was at one instant. Call `Close` on every snapshot.
 
-With 1 million keys on 11 cores of an Apple M3 Pro, a write took 167 ns, and 932 ns with a `tidwall/btree` behind a `sync.RWMutex`. On 1 core the locked B-tree is faster, at 803 ns against 1,156 ns. The [`snapmap` guide](snapmap/README.md) says when to choose something else and lists all measurements.
+It is built for large maps with writers on several cores. With 1 million keys on 11 cores of an Apple M3 Pro, it finished 5.3 million writes per second, and a `tidwall/btree` behind a `sync.RWMutex` finished 1.0 million. On 1 core the locked B-tree is faster, at 0.8 µs for a write against 1.2 µs. The [`snapmap` guide](snapmap/README.md) says when to choose something else and lists all measurements.
 
 ## Map and slice helpers
 

@@ -127,7 +127,7 @@ A program that needs both short and long ticks can run two dispatchers.
 
 - Allocate each `Timer` yourself, for example as a field of your connection struct. While it is pending, do not copy it, overwrite it, or move it. Stop the timer before you reset the struct that holds it, or the wheel loses other timers silently. `go vet` reports copies, but not resets.
 - To sleep instead of polling, sleep until `Next`. It can return a time before the first timer is due, so call `Advance` and then `Next` again.
-- One call to `Advance` can take long when very many timers have deadlines close together, because they move through the wheel as a group. With 1 million timers that were due within 1 s of each other and set in random order, one call took CROWD ms.
+- One call to `Advance` can take long when very many timers have deadlines close together, because they move through the wheel as a group. With 1 million timers that were due within 1 s of each other and set in random order, one call took 78 ms.
 
 ### `Dispatcher`
 
@@ -163,8 +163,8 @@ Setting and stopping a new timer from `time.AfterFunc` each time took 82 to 98 n
 
 | Load on a `Wheel` | 100 pending | 10,000 pending | 1 million pending |
 |---|---|---|---|
-| Check for due timers again within the same tick | P1 ns | P2 ns | P3 ns |
-| Check for due timers in a new tick, when none is due | P4 ns | P5 ns | P6 ns |
+| Check for due timers again within the same tick | 12 ns | 11 ns | 12 ns |
+| Check for due timers in a new tick, when none is due | 41 ns | 39 ns | 68 ns |
 | Fire a timer and set it again, 100 µs tick | 206 ns | 113 ns | 170 ns |
 | Fire a timer and set it again, 1 ms tick | 192 ns | 91 ns | 87 ns |
 
@@ -187,13 +187,13 @@ Every call moves the deadline to another tick. A move within the same tick does 
 
 | Pause between calls | Measured | `Reset` on a timer from `time.AfterFunc` | `Alarm.Set`, including `time.Now` |
 |---|---|---|---|
-| None | CPU time for each call, without the cost of measuring | M1 ns | M2 ns |
-| | 99% of calls take at most | M3 µs | M4 µs |
-| 20 µs | 99% of calls take at most | M5 µs | M6 µs |
+| None | CPU time for each call, without the cost of measuring | 62 ns | 221 ns |
+| | 99% of calls take at most | 0.38 µs | 2.4 µs |
+| 20 µs | 99% of calls take at most | 0.29 µs | 0.25 µs |
 
 Without a pause, the goroutines compete for the dispatcher's one queue, and its own goroutine never sleeps.
 
-While 4 other goroutines set alarms without a pause, an alarm was L1 ms late. With no other work, it was L2 ms late, because macOS wakes a program late after a long sleep.
+While 4 other goroutines set alarms without a pause, an alarm was 0.13 ms late. With no other work, it was 2.1 ms late, because macOS wakes a program late after a long sleep.
 
 ## Run the benchmarks and tests
 

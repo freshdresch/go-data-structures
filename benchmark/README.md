@@ -2,7 +2,7 @@
 
 The benchmark module compares this repository's data structures with other implementations.
 It is a separate Go module, so third-party benchmark dependencies stay outside the root module.
-The current comparison covers the four [`ring/dpdk` queues](../ring/dpdk/README.md) and
+The ring comparison covers the four [`ring/dpdk` queues](../ring/dpdk/README.md) and
 the three [`ring/frontier` queues](../ring/README.md#frontier).
 
 | Queue | Comparison report |
@@ -303,3 +303,13 @@ for it.
 - Wakes per item, and producer wakes per consumer batch. They need counters inside `workq`.
 - The cost of the spin phase to the other side, per side. It needs counters inside `workq`. The
   wait tuning rows show it only in aggregate, through `ns/op` and `cpu-ns/op`.
+
+## Concurrent map benchmarks
+
+The [`concurrentmap`](concurrentmap/doc.go) package compares [`snapmap`](../snapmap/README.md) with a `tidwall/btree` behind a `sync.RWMutex` and with `skipmap`. These benchmarks run with `go test`, not with `scripts/ring-compare-bench.sh`. The [`snapmap` guide](../snapmap/README.md#measurements) lists the results.
+
+From the repository root:
+
+```bash
+(cd benchmark && go test -run '^$' -bench . -cpu 1,4,11 -count 5 -timeout 0 ./concurrentmap)
+```

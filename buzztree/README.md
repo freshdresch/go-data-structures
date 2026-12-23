@@ -64,7 +64,7 @@ Choose something else in these cases, based on the [benchmarks](#measurements) w
 - If you do not need order, use a Go map. In a map of 1 million keys, its lookups and random inserts are more than four times as fast.
 - If your maps are small, [`tidwall/btree`](https://github.com/tidwall/btree) scans maps of 10 and 1,000 keys about 2.6 and 1.7 times as fast, and builds a map of 10 keys about twice as fast. Its lookups are slower than those of `buzztree` at both sizes.
 - If allocation rate matters, note that random inserts allocate 371 bytes per key in total, against 71 for `tidwall/btree`, which keeps the caller's key instead of copying it. Sorted inserts allocate 89 against 52.
-- If you delete most of a large map and keep the rest, a map that lost 90% of its keys keeps 154 bytes per remaining key, against 96 for `tidwall/btree`.
+- If you delete most of a large map and keep the rest, a map that lost 90% of its keys keeps 142 bytes per remaining key, against 96 for `tidwall/btree`.
 - If random inserts or writes after a clone dominate, [`statedb/part`](https://github.com/cilium/statedb) is faster.
 
 ## What it can do
@@ -103,7 +103,7 @@ These figures are for maps of 1 million "tenant" keys such as `tenant-0001/colle
 | Delete, per key | 466 ns | 628 ns | 521 ns | 1,160 ns | 141 ns |
 | Clone, then replace one value | 1.3 µs | 1.6 µs | 0.96 µs | not measured | not measured |
 | Memory per key | 96 B | 94 B | 142 B | 121 B | 113 B |
-| Memory per remaining key after deleting 90% | 154 B | 96 B | 170 B | 121 B | 616 B |
+| Memory per remaining key after deleting 90% | 142 B | 96 B | 170 B | 121 B | 616 B |
 | CPU time per garbage collection | 13 ms | 40 ms | 245 ms | 151 ms | 32 ms |
 
 A Go map is not ordered. `sorted.Map` and a Go map copy every entry when they are cloned, so the clone row leaves them out at this size. `buzztree` copies each new key while the others keep the caller's string, which explains part of its insert allocations. The memory figures include the key bytes for every implementation.

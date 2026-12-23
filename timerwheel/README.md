@@ -102,10 +102,11 @@ context canceled
 
 The figures are from the [measurements](#measurements).
 
-- **Use `Wheel`** in a loop that already runs on every packet or event and reads the clock once per pass. Checking for due timers took 11 ns, and moving a deadline took 8 to 44 ns, with up to 1 million timers pending.
-- **Use `Dispatcher`** when tens of thousands of timers fire per second and a delay of about 0.1 ms is acceptable. At 250,000 timers per second, it used 0.7 µs of CPU time for each timer with a tick of 100 µs, and `time.AfterFunc` used 3.5 µs.
-- **Use either one** when a stopped timer must never be handled. With `time.AfterFunc`, the function can already be running when you call `Stop`. Here, a stopped timer is not returned, even if it had already fired together with the one you are handling.
+- **Use `Wheel`** in a loop that already runs on every packet or event and reads the clock once per pass. Checking for due timers took 11 to 68 ns, and moving a deadline later took 8 to 44 ns, with up to 1 million timers pending. Neither figure includes the clock reading.
+- **Use `Dispatcher`** when tens of thousands of timers fire per second and a delay of about 0.1 ms is acceptable. At 50,000 timers per second and a tick of 100 µs, it used 2.0 µs of CPU time for each timer, and `time.AfterFunc` used 5.2 µs. Half of the timers arrived within 76 µs of their deadline and 99% within 0.15 ms, against 7 µs and 0.04 ms.
 - **Use `time.Timer`** for everything else. It has exact deadlines, and it is as fast or faster when you read the clock for every call, when few timers fire, or when timers must arrive within about 20 µs.
+
+Both parts also promise that a stopped timer is never returned, even if it had already fired together with the one you are handling. With `time.AfterFunc`, the function can already be running when you call `Stop`. A goroutine that receives from the channel of a `time.NewTimer` already has this promise, for one timer for each channel.
 
 ## Choosing the tick
 
@@ -117,7 +118,7 @@ A program that needs both short and long ticks can run two dispatchers.
 
 ### Both parts
 
-- A timer never fires early. In a wheel, it is due less than one tick after its deadline. An alarm arrives after that, plus the time that it takes to wake the goroutines, and can be up to two ticks late if you set it just before its tick.
+- A timer never fires early. In a wheel, it is due less than one tick after its deadline, unless the wheel had already reached the deadline when you set it, and you get it at your next call to `Advance`. An alarm takes as long, plus the time to wake the goroutines, and can be up to two ticks late if you set it just before its tick.
 - Take times from `time.Now`, or compute them from such a time. If one was parsed or truncated, timers fire early or late when the wall clock is changed.
 - Timers and alarms fire once. To repeat one, set it again when it fires.
 - A loop body can set and stop any timer, including one that is due but was not returned yet. If you leave the loop early, the next loop returns the rest.
@@ -126,14 +127,15 @@ A program that needs both short and long ticks can run two dispatchers.
 
 - Allocate each `Timer` yourself, for example as a field of your connection struct. While it is pending, do not copy it, overwrite it, or move it. Stop the timer before you reset the struct that holds it, or the wheel loses other timers silently. `go vet` reports copies, but not resets.
 - To sleep instead of polling, sleep until `Next`. It can return a time before the first timer is due, so call `Advance` and then `Next` again.
-- One call to `Advance` can take long when very many timers have deadlines close together, because they move through the wheel as a group. With 1 million timers that were due within 1 s of each other, one call took 77 ms in a test.
+- One call to `Advance` can take long when very many timers have deadlines close together, because they move through the wheel as a group. With 1 million timers that were due within 1 s of each other and set in random order, one call took CROWD ms.
 
 ### `Dispatcher`
 
 - Use a subscriber and its alarms from one goroutine at a time.
 - After a value from `Ready`, always loop over `Take`. A subscriber that polls can call `Take` on every pass and ignore `Ready`.
 - Alarms fire only while `Run` runs. A subscriber must also watch the context that you gave to `Run`, because `Ready` stays silent for alarms after `Run` returns.
-- A slow subscriber delays only its own alarms. Nothing is dropped.
+- A subscriber that is slow to call `Take` delays only its own alarms. Nothing is dropped.
+- A subscriber with very many alarms whose deadlines are close together can delay all the others, because the dispatcher moves such a crowd in one call to `Advance`, as described above. Give that subscriber its own dispatcher.
 - When you no longer need a subscriber, stop its alarms and loop over `Take` once. While the dispatcher sleeps, it can hold up to about 1,000 stopped alarms and their values in memory, until it wakes for another alarm.
 
 ## How it works
@@ -153,15 +155,16 @@ The dispatcher follows the style of io_uring. Subscribers put requests in one sh
 |---|---|---|---|---|
 | Set and stop | 100 | 29 ns | 17 ns | 48 ns |
 | | 1 million | 29 ns | 18 ns | 48 ns |
-| Move a deadline | 100 | 23 ns | 8 ns | 42 ns |
+| Move a deadline later | 100 | 23 ns | 8 ns | 42 ns |
 | | 10,000 | 24 ns | 12 ns | 42 ns |
 | | 1 million | 125 ns | 44 ns | 134 ns |
 
-Setting and stopping a new timer from `time.AfterFunc` each time took 82 to 98 ns and one allocation. The wheel allocates nothing.
+Setting and stopping a new timer from `time.AfterFunc` each time took 82 to 98 ns and one allocation. The wheel allocates nothing. The checks for due timers do not include a clock reading. Firing was not compared with `time.Timer` on one goroutine, because the wheel's rows run in simulated time.
 
 | Load on a `Wheel` | 100 pending | 10,000 pending | 1 million pending |
 |---|---|---|---|
-| Check for due timers when none is due | 11 ns | 11 ns | 11 ns |
+| Check for due timers again within the same tick | P1 ns | P2 ns | P3 ns |
+| Check for due timers in a new tick, when none is due | P4 ns | P5 ns | P6 ns |
 | Fire a timer and set it again, 100 µs tick | 206 ns | 113 ns | 170 ns |
 | Fire a timer and set it again, 1 ms tick | 192 ns | 91 ns | 87 ns |
 
@@ -180,20 +183,25 @@ The CPU time at 5,000 timers per second varied by a factor of three between roun
 
 ### Moving deadlines from 8 goroutines
 
-| Pause between calls | `Reset` on a timer from `time.AfterFunc` | `Alarm.Set`, including `time.Now` |
-|---|---|---|
-| None | 181 ns of CPU time, 99% of calls within 334 ns | 129 ns of CPU time, 99% within 125 ns |
-| 20 µs | 99% within 333 ns | 99% within 208 ns |
+Every call moves the deadline to another tick. A move within the same tick does nothing. The clock of this computer counts in steps of about 42 ns.
 
-The alarm of a sleeping dispatcher was 1 to 2 ms late with up to 1 million other alarms set just before, and 2 ms late with none, because macOS wakes a program late after a long sleep.
+| Pause between calls | Measured | `Reset` on a timer from `time.AfterFunc` | `Alarm.Set`, including `time.Now` |
+|---|---|---|---|
+| None | CPU time for each call, without the cost of measuring | M1 ns | M2 ns |
+| | 99% of calls take at most | M3 µs | M4 µs |
+| 20 µs | 99% of calls take at most | M5 µs | M6 µs |
+
+Without a pause, the goroutines compete for the dispatcher's one queue, and its own goroutine never sleeps.
+
+While 4 other goroutines set alarms without a pause, an alarm was L1 ms late. With no other work, it was L2 ms late, because macOS wakes a program late after a long sleep.
 
 ## Run the benchmarks and tests
 
 The [benchmarks](../benchmark/timerwheel) are in the benchmark module, which is a separate Go module, so run them from inside `benchmark/`. From the repository root:
 
 ```sh
-(cd benchmark && go test -run '^$' -bench 'StartStop|Move$|Fire$|Poll' -cpu 1 -benchtime 50ms -count 7 ./timerwheel)
-(cd benchmark && go test -run '^$' -bench 'Firing|MoveFromOthers|Backlog' -benchtime 1x -count 7 ./timerwheel)
+(cd benchmark && go test -run '^$' -bench 'StartStop|Move$|Fire$|Poll|Crowded' -cpu 1 -benchtime 50ms -count 7 ./timerwheel)
+(cd benchmark && go test -run '^$' -bench 'Firing|MoveFromOthers|FireWhileOthersSet' -benchtime 1x -count 7 ./timerwheel)
 ```
 
 Run the tests from the repository root:

@@ -194,7 +194,7 @@ Do not copy a set after first use, and do not modify it while iterating with `Al
 
 [`timerwheel`](timerwheel/README.md) tracks many timers. A `Wheel` belongs to one goroutine, such as a packet loop, which passes in the time and gets back the timers that are due. A `Dispatcher` owns a wheel on its own goroutine and tells any number of subscribers that their alarms fired. A timer that was stopped is never returned, even if it had already fired.
 
-Deadlines round up to a tick that you choose. A short tick gives low delay, and a tick near 100 µs used less CPU time than `time.AfterFunc` when tens of thousands of timers fired per second. A program with few timers is served better by `time.Timer`.
+Deadlines round up to a tick that you choose. A short tick gives low delay, and a tick near 100 µs used less CPU time than `time.AfterFunc` when tens of thousands of timers fired per second, for a delay of about 0.1 ms. A program with few timers is served better by `time.Timer`.
 
 ## Map and slice helpers
 

@@ -128,7 +128,7 @@ func (s *structure) check(t *testing.T, m *Map[int, int]) []*leaf[int, int] {
 		s.stamps[current] = stamp
 
 		require.Nil(t, newest.replaced.Load())
-		require.Nil(t, newest.forward)
+		require.False(t, newest.mergedAway)
 		require.LessOrEqual(t, len(newest.keys), maxEntries)
 		require.Len(t, newest.values, len(newest.keys))
 		for position, key := range newest.keys {

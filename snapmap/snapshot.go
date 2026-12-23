@@ -15,12 +15,12 @@ const closedMessage = "snapmap: use of closed Snapshot"
 // After [Snapshot.Close], every other method panics, and so does the start of a loop. A method
 // or a loop that is running during Close either gives the right result or panics.
 type Snapshot[K cmp.Ordered, V any] struct {
-	owner *Map[K, V]
 	state atomic.Pointer[snapshotState[K, V]] // nil after Close
 }
 
-// snapshotState is apart from Snapshot so that a closed Snapshot keeps no old entries.
+// snapshotState is apart from Snapshot so that a closed Snapshot keeps nothing alive.
 type snapshotState[K cmp.Ordered, V any] struct {
+	owner *Map[K, V]
 	time  uint64
 	index *node[K, V]
 
@@ -38,7 +38,7 @@ func (m *Map[K, V]) Snapshot() *Snapshot[K, V] {
 	// The index comes first, so that each of its leaves has a stamp of at most now.
 	index := m.index.Load()
 	now := m.clock.Load()
-	state := &snapshotState[K, V]{time: now, index: index}
+	state := &snapshotState[K, V]{owner: m, time: now, index: index}
 
 	// The list comes before the clock. A writer that gets a later stamp then finds the snapshot.
 	active := *m.snapshots.Load()
@@ -46,7 +46,7 @@ func (m *Map[K, V]) Snapshot() *Snapshot[K, V] {
 	m.snapshots.Store(&extended)
 	m.clock.Store(now + 1)
 
-	snapshot := &Snapshot[K, V]{owner: m}
+	snapshot := new(Snapshot[K, V])
 	snapshot.state.Store(state)
 	return snapshot
 }
@@ -60,11 +60,12 @@ func (s *Snapshot[K, V]) Close() {
 		return
 	}
 
-	s.owner.snapshotsMu.Lock()
-	defer s.owner.snapshotsMu.Unlock()
-	active := *s.owner.snapshots.Load()
+	owner := state.owner
+	owner.snapshotsMu.Lock()
+	defer owner.snapshotsMu.Unlock()
+	active := *owner.snapshots.Load()
 	remaining := removedAt(active, slices.Index(active, state))
-	s.owner.snapshots.Store(&remaining)
+	owner.snapshots.Store(&remaining)
 }
 
 // Get returns the value of key and whether it is present.
@@ -96,11 +97,6 @@ func (s *Snapshot[K, V]) From(low K) iter.Seq2[K, V] {
 func (s *Snapshot[K, V]) Range(low, high K) iter.Seq2[K, V] {
 	from := s.From(low)
 	return func(yield func(K, V) bool) {
-		s.openState()
-		if !cmp.Less(low, high) {
-			return
-		}
-
 		for key, value := range from {
 			if !cmp.Less(key, high) {
 				return
@@ -155,11 +151,15 @@ func (s *Snapshot[K, V]) scan(
 
 // revisionFor returns the revision that covers key at the time of the snapshot.
 func (s *Snapshot[K, V]) revisionFor(state *snapshotState[K, V], key K) *revision[K, V] {
-	current := s.revisionOf(state, state.index.leafFor(key))
-	for other := current.redirect(key); other != nil; other = current.redirect(key) {
-		current = s.revisionOf(state, other)
+	target := state.index.leafFor(key)
+	for {
+		current := s.revisionOf(state, target)
+		other := state.index.redirect(target, current, key)
+		if other == nil {
+			return current
+		}
+		target = other
 	}
-	return current
 }
 
 // revisionOf returns the revision that target had at the time of the snapshot.
@@ -168,7 +168,7 @@ func (s *Snapshot[K, V]) revisionOf(
 	target *leaf[K, V],
 ) *revision[K, V] {
 	newest := target.newest.Load()
-	if s.owner.stamp(newest) <= state.time {
+	if state.owner.stamp(newest) <= state.time {
 		return newest
 	}
 

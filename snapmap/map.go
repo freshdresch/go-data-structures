@@ -4,6 +4,10 @@
 // Keys are ordered as by [cmp.Compare], so all NaN keys are one key, and so are -0 and +0.
 // The map can keep a key after it is deleted, so clone a string key that is part of a large
 // buffer. Values are copied by assignment, and what they point to is shared with snapshots.
+//
+// A write copies up to 32 keys and values, so store large values as pointers. Each loop over a
+// [Map] takes a snapshot, so share one [Snapshot] between many short loops. Every open Snapshot
+// slows down writes, [Map.Snapshot], and [Snapshot.Close] a little.
 package snapmap
 
 import (
@@ -27,6 +31,20 @@ const (
 	Remove
 )
 
+// String returns the name of the action, or Action(n) for an unknown action n.
+func (a Action) String() string {
+	switch a {
+	case Keep:
+		return "Keep"
+	case Store:
+		return "Store"
+	case Remove:
+		return "Remove"
+	default:
+		return fmt.Sprintf("Action(%d)", int(a))
+	}
+}
+
 // Map is an ordered map that is safe for concurrent use. The zero value is an empty map.
 // A Map must not be copied after first use.
 type Map[K cmp.Ordered, V any] struct {
@@ -48,14 +66,17 @@ func (m *Map[K, V]) Get(key K) (V, bool) {
 		return zero, false
 	}
 
-	current := root.leafFor(key).newest.Load()
-	for other := current.redirect(key); other != nil; other = current.redirect(key) {
-		current = other.newest.Load()
+	target := root.leafFor(key)
+	for {
+		current := target.newest.Load()
+		other := root.redirect(target, current, key)
+		if other == nil {
+			// Without a stamp, a snapshot taken after this read could miss what it returns.
+			m.stamp(current)
+			return current.get(key)
+		}
+		target = other
 	}
-
-	// Without a stamp, a snapshot taken after this read could miss what it returns.
-	m.stamp(current)
-	return current.get(key)
 }
 
 // Set stores value under key. If key is present, the map keeps its existing key.
@@ -169,16 +190,17 @@ func (m *Map[K, V]) updateLeaf(
 		}
 		return nil
 	default:
-		panic(fmt.Sprintf("snapmap: Update got unknown action %d", action))
+		panic(fmt.Sprintf("snapmap: Update got unknown %v", action))
 	}
 }
 
 // lockLeaf locks and returns the leaf that covers key.
 func (m *Map[K, V]) lockLeaf(key K) *leaf[K, V] {
-	target := m.index.Load().leafFor(key)
+	root := m.index.Load()
+	target := root.leafFor(key)
 	for {
 		target.mu.Lock()
-		other := target.newest.Load().redirect(key)
+		other := root.redirect(target, target.newest.Load(), key)
 		if other == nil {
 			return target
 		}

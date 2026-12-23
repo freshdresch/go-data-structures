@@ -123,6 +123,38 @@ func TestSnapshotTableIsNoLargerThanTheMapWas(t *testing.T) {
 	requireContents(t, want, snapshot, spacing, 2*spacing)
 }
 
+func TestOpenSnapshotKeepsNoMergedLeaves(t *testing.T) {
+	const window = 200
+	const steps = 50 * window
+	var m Map[int, int]
+	for key := steps; key < steps+window; key++ {
+		m.Set(key, key)
+	}
+	snapshot := m.Snapshot()
+	defer snapshot.Close()
+	var layout structure
+	leavesAtStart := len(layout.check(t, &m))
+
+	lastLeaves := make(map[weak.Pointer[leaf[int, int]]]struct{})
+	for key := steps - 1; key >= 0; key-- {
+		m.Set(key, key)
+		highest := key + window
+		lastLeaves[weak.Make(m.index.Load().leafFor(highest))] = struct{}{}
+		m.Delete(highest)
+	}
+
+	runtime.GC()
+	alive := 0
+	for pointer := range lastLeaves {
+		if pointer.Value() != nil {
+			alive++
+		}
+	}
+	limit := leavesAtStart + len(layout.check(t, &m))
+	require.Greater(t, len(lastLeaves), limit, "too few leaves were merged away")
+	assert.LessOrEqual(t, alive, limit, "the snapshot keeps leaves that were merged away")
+}
+
 // mapOfLeaves returns a map with ascending keys in leaves of the given sizes.
 func mapOfLeaves(sizes ...int) (*Map[int, int], []*leaf[int, int]) {
 	m := new(Map[int, int])
@@ -218,7 +250,7 @@ func interruptedMerge() interrupted {
 		next:   upper.next,
 		stamp:  new(atomic.Uint64),
 	}
-	forwarding := &revision[int, int]{forward: left, stamp: merged.stamp}
+	emptied := &revision[int, int]{mergedAway: true, stamp: merged.stamp}
 
 	entries := ascending(2*maxEntries + maxMergedEntries)
 	return interrupted{
@@ -228,7 +260,7 @@ func interruptedMerge() interrupted {
 		steps: []func(){
 			func() { m.publish(left, merged) },
 			func() { m.stamp(merged) },
-			func() { m.publish(right, forwarding) },
+			func() { m.publish(right, emptied) },
 			func() { m.removeFromIndex(right) },
 			func() { m.handOver(left) },
 			func() { m.handOver(right) },
@@ -295,6 +327,29 @@ func requireStateInBetween(t *testing.T, write interrupted, done int, readFirst 
 
 	var layout structure
 	layout.check(t, write.m)
+}
+
+func TestMergeGivesUp(t *testing.T) {
+	pairs := []struct {
+		name        string
+		left, right int
+	}{
+		{name: "too many entries", left: 0, right: 1},
+		{name: "not neighbors", left: 1, right: 3},
+	}
+	for _, tc := range pairs {
+		t.Run(tc.name, func(t *testing.T) {
+			m, leaves := mapOfLeaves(maxMergedEntries, 1, 1, 1)
+			root := m.index.Load()
+			left, right := leaves[tc.left], leaves[tc.right]
+			lower, upper := left.newest.Load(), right.newest.Load()
+
+			m.merge(left, right)
+			assert.Same(t, lower, left.newest.Load())
+			assert.Same(t, upper, right.newest.Load())
+			assert.Same(t, root, m.index.Load())
+		})
+	}
 }
 
 func requireNothingHeld(t *testing.T, m *Map[int, int]) {
@@ -404,7 +459,7 @@ func TestUpdateReadsInCallback(t *testing.T) {
 
 func TestUpdateUnknownAction(t *testing.T) {
 	m, _ := mapOfLeaves(1)
-	assert.Panics(t, func() {
+	assert.PanicsWithValue(t, "snapmap: Update got unknown Action(3)", func() {
 		m.Update(0, func(int, bool) (int, Action) {
 			return 7, Remove + 1
 		})
@@ -480,7 +535,8 @@ func TestSpecialFloatKeys(t *testing.T) {
 
 func TestClosedSnapshotReleasesValues(t *testing.T) {
 	type large [1 << 10]byte
-	var m Map[int, *large]
+	m := new(Map[int, *large])
+	weakMap := weak.Make(m)
 	var replaced []weak.Pointer[large]
 	fill := func() {
 		for key := range 3 * maxEntries {
@@ -513,6 +569,9 @@ func TestClosedSnapshotReleasesValues(t *testing.T) {
 	assert.Equal(t, 3*maxEntries, countAlive(), "deleted values stayed")
 	snapshot.Close()
 	assert.Zero(t, countAlive(), "the closed snapshot kept values")
+	runtime.KeepAlive(m)
+
+	runtime.GC()
+	assert.Nil(t, weakMap.Value(), "the closed snapshot kept the map")
 	runtime.KeepAlive(snapshot)
-	runtime.KeepAlive(&m)
 }

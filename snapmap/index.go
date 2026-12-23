@@ -44,6 +44,22 @@ func (n *node[K, V]) leafBelow(key K) *leaf[K, V] {
 	return n.leaves[n.positionBelow(key)]
 }
 
+// redirect returns the leaf where a search for key goes on from visited, whose revision is
+// current, or nil if visited covers key.
+func (n *node[K, V]) redirect(
+	visited *leaf[K, V],
+	current *revision[K, V],
+	key K,
+) *leaf[K, V] {
+	if current.mergedAway {
+		return n.leafBelow(visited.low)
+	}
+	if current.next != nil && !cmp.Less(key, current.next.low) {
+		return current.next
+	}
+	return nil
+}
+
 func (n *node[K, V]) positionFor(key K) int {
 	position, found := slices.BinarySearch(n.lows[1:], key)
 	if found {

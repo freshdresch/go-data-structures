@@ -319,6 +319,25 @@ func TestCloseDuringReads(t *testing.T) {
 	requireNothingHeld(t, &m)
 }
 
+func TestCloseMarksBeforeItReleases(t *testing.T) {
+	m, _ := mapOfLeaves(1)
+	snapshot := m.Snapshot()
+	closed := make(chan struct{})
+
+	m.snapshotsMu.Lock()
+	go func() {
+		defer close(closed)
+		snapshot.Close()
+	}()
+	isMarked := func() bool { return snapshot.state.Load() == nil }
+	assert.Eventually(t, isMarked, 10*time.Second, time.Millisecond, "Close waits while open")
+	assert.Len(t, *m.snapshots.Load(), 1)
+	m.snapshotsMu.Unlock()
+
+	<-closed
+	requireNothingHeld(t, m)
+}
+
 func TestUpdatesAreNotLost(t *testing.T) {
 	const workers = 8
 	const increments = 3000

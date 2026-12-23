@@ -28,25 +28,14 @@ type revision[K cmp.Ordered, V any] struct {
 	keys   []K
 	values []V
 	next   *leaf[K, V]
-	// forward is the leaf that took over the entries, if this one was merged away.
-	forward *leaf[K, V]
+	// mergedAway names no other leaf, because an open snapshot would keep a chain of them alive.
+	mergedAway bool
 
 	// stamp is the time from which the revision counts, or 0 if no one has needed it yet.
 	// The revisions that a split or a merge publishes share one, so they count together.
 	stamp *atomic.Uint64
 	// replaced is the previous revision, until the snapshots that need it have it.
 	replaced atomic.Pointer[revision[K, V]]
-}
-
-// redirect returns the leaf to go to for key, or nil if this one covers it.
-func (r *revision[K, V]) redirect(key K) *leaf[K, V] {
-	if r.forward != nil {
-		return r.forward
-	}
-	if r.next != nil && !cmp.Less(key, r.next.low) {
-		return r.next
-	}
-	return nil
 }
 
 func (r *revision[K, V]) get(key K) (V, bool) {
@@ -195,20 +184,14 @@ func (m *Map[K, V]) leftNeighbor(target *leaf[K, V]) *leaf[K, V] {
 	}
 
 	candidate := root.leafBelow(target.low)
-	for {
-		current := candidate.newest.Load()
-		if current.forward != nil {
-			candidate = current.forward
-			continue
-		}
-		if current.next == target {
+	for candidate != nil {
+		other := root.redirect(candidate, candidate.newest.Load(), target.low)
+		if other == target {
 			return candidate
 		}
-		if current.next == nil || !cmp.Less(current.next.low, target.low) {
-			return nil
-		}
-		candidate = current.next
+		candidate = other
 	}
+	return nil
 }
 
 func canMerge[K cmp.Ordered, V any](left, right *revision[K, V]) bool {
@@ -242,12 +225,12 @@ func (m *Map[K, V]) merge(left, right *leaf[K, V]) {
 		next:   upper.next,
 		stamp:  new(atomic.Uint64),
 	}
-	forwarding := &revision[K, V]{forward: left, stamp: merged.stamp}
+	emptied := &revision[K, V]{mergedAway: true, stamp: merged.stamp}
 
-	// Until right forwards, both leaves have its entries, so a read is correct in either.
+	// Until right is marked, both leaves have its entries, so a read is correct in either.
 	m.publish(left, merged)
 	m.stamp(merged)
-	m.publish(right, forwarding)
+	m.publish(right, emptied)
 
 	m.removeFromIndex(right)
 	m.handOver(left)

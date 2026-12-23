@@ -452,7 +452,8 @@ func TestShortSpanVisitsAtMostTwoLeaves(t *testing.T) {
 	const size, spanSize = 300_000, 10
 	tree := newSortedMap(size)
 	visitedLeaves := func(span MapSpan[string, int], backward bool) int {
-		current := newCursor(span, backward)
+		var current cursor[string, int]
+		current.start(span, backward)
 		leaves := 1
 		for current.nextLeaf() {
 			leaves++

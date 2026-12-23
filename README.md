@@ -1,7 +1,7 @@
 # Go data structures
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, concurrent ring
-queues, map-backed sets, and functions that complement the standard `maps` and `slices` packages.
+queues, map-backed sets, a timer wheel, and functions that complement the standard `maps` and `slices` packages.
 Import the packages you need. There is no Go package at the module root.
 
 ## Packages
@@ -12,6 +12,7 @@ Import the packages you need. There is no Go package at the module root.
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
+| [`timerwheel`](timerwheel/README.md) | Track many timers in one goroutine, or notify many goroutines when theirs fire. |
 | [`workq`](workq/README.md) | Distribute work to many goroutines, with batching and waiting. |
 | [`workq/runner`](workq/runner/README.md) | Own workers, retries, shutdown, and terminal cleanup. |
 | [`xmaps`](xmaps/README.md) | Collect keys or values, invert a map, or merge maps into a new result. |
@@ -29,8 +30,8 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or `xslices` for
-another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
+Replace `set` with `buffer`, `ring/dpdk`, `ring/frontier`, `timerwheel`, `workq`, `xmaps`, or
+`xslices` for another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -188,6 +189,12 @@ inputs. `Disjunction` is the symmetric difference: elements present in exactly o
 Use `Contains` for membership, `IsSubset` and `IsSuperset` for containment, and `All` to iterate.
 `All` and `ToSlice` have unspecified order. Sort a slice when order matters.
 Do not copy a set after first use, and do not modify it while iterating with `All`.
+
+## Timer wheel
+
+[`timerwheel`](timerwheel/README.md) tracks many timers. A `Wheel` belongs to one goroutine, such as a packet loop, which passes in the time and gets back the timers that are due. A `Dispatcher` owns a wheel on its own goroutine and tells any number of subscribers that their alarms fired. A timer that was stopped is never returned, even if it had already fired.
+
+Deadlines round up to a tick that you choose. A short tick gives low delay, and a tick near 100 µs used less CPU time than `time.AfterFunc` when tens of thousands of timers fired per second. A program with few timers is served better by `time.Timer`.
 
 ## Map and slice helpers
 

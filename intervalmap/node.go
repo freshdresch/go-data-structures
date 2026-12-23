@@ -91,14 +91,18 @@ func (n *node[K, V]) childFor(low, high K) int {
 // values, because an equal string can have other bytes, which n would keep alive.
 func (n *node[K, V]) refresh(index int) {
 	n.refreshFirst(index)
-	child := n.inner.children[index]
-	n.highs[index] = slices.Max(child.highs[:child.count])
+	n.refreshLargest(index)
 }
 
 func (n *node[K, V]) refreshFirst(index int) {
 	child := n.inner.children[index]
 	n.lows[index] = child.lows[0]
 	n.inner.firstHighs[index] = child.orderHighs()[0]
+}
+
+func (n *node[K, V]) refreshLargest(index int) {
+	child := n.inner.children[index]
+	n.highs[index] = slices.Max(child.highs[:child.count])
 }
 
 // insert returns the place for the value of a range, and whether the range was there already. If
@@ -208,7 +212,12 @@ func (n *node[K, V]) remove(low, high K) (previous V, deleted bool) {
 		n.combine(max(index-1, 0))
 		return previous, true
 	}
-	n.refresh(index)
+
+	n.refreshFirst(index)
+	// A smaller high leaves the largest one alone. An equal one can be the string that n stores.
+	if high >= n.highs[index] {
+		n.refreshLargest(index)
+	}
 	return previous, true
 }
 

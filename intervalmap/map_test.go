@@ -127,6 +127,28 @@ func TestLoopPanicsAfterChangeInLastResult(t *testing.T) {
 	assert.Zero(t, ranges.Len())
 }
 
+func TestLoopPanicsAfterMapWasEmpty(t *testing.T) {
+	ranges := ascending(1)
+	assert.PanicsWithValue(t, changedPanic, func() {
+		for span, value := range ranges.All() {
+			ranges.Delete(span.Low, span.High)
+			ranges.Set(span.Low, span.High, value)
+		}
+	})
+}
+
+func TestZeroSizeValues(t *testing.T) {
+	var ranges intervalmap.Map[int, struct{}]
+	for i := range 100 {
+		ranges.Set(i, i+2, struct{}{})
+	}
+	found := 0
+	for range ranges.Containing(50) {
+		found++
+	}
+	assert.Equal(t, 2, found)
+}
+
 func TestPullAfterChange(t *testing.T) {
 	ranges := ascending(100)
 	next, stop := iter.Pull2(ranges.All())

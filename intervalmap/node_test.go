@@ -154,10 +154,28 @@ func TestStructureAfterRandomChanges(t *testing.T) {
 
 func TestAscendingRangesFillLeaves(t *testing.T) {
 	var ranges Map[int, int]
-	for i := range 2 * maxEntries {
+	for i := range 10 * maxEntries {
 		ranges.Set(i, i+1, i)
 	}
-	assert.Equal(t, 2, ranges.root.count)
+	assert.Equal(t, 10, ranges.root.count)
+}
+
+func TestOnlyLastLeafSplitsUnevenly(t *testing.T) {
+	var ranges Map[string, *int]
+	set := func(low, high int) {
+		ranges.Set(testKey(low), testKey(high), nil)
+	}
+	for i := range 2 * maxEntries * maxEntries {
+		set(4*i, 4*i+1)
+	}
+	first := ranges.root.inner.children[0]
+	require.False(t, first.isLeaf())
+
+	leaf := first.inner.children[first.count-1]
+	require.Equal(t, maxEntries, leaf.count)
+	afterLast := leaf.lows[leaf.count-1]
+	ranges.Set(afterLast+"x", afterLast+"y", nil)
+	requireMapStructure(t, &ranges)
 }
 
 // cutOff sets the pointers to all children that no matching range is stored under to nil.
@@ -230,7 +248,8 @@ func TestDeletedKeyIsNotKeptAlive(t *testing.T) {
 	set(5, 6)
 	require.Equal(t, 2, ranges.root.count)
 
-	// Both ranges end at equal strings. The root keeps the one that it stored first.
+	// Both ranges end at equal strings. The root keeps the one that it stored first. This setup
+	// follows the current rules for inserts and splits, and has to change with them.
 	set(149, 999)
 	set(1, 999)
 	stored := weak.Make(unsafe.StringData(ranges.root.highs[0]))

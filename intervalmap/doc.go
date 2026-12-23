@@ -27,9 +27,9 @@
 // # Values and memory
 //
 // A Map holds one value for each exact range. To keep several, use a value type that holds them,
-// such as a slice. Large values should be pointers, because an insert moves some of its
-// neighbors. A string key that is a piece of a larger string keeps all of it alive, so consider
-// [strings.Clone].
+// such as a slice. Large values should be pointers, because the map reserves room for up to 32
+// values at a time, and an insert moves some of its neighbors. A string key that is a piece of a
+// larger string keeps all of it alive, so consider [strings.Clone].
 //
 // A Map does not merge or cut ranges. A program whose ranges must not overlap has to check with
 // [Map.Overlapping] before it inserts.
@@ -41,12 +41,12 @@
 // range, unless it then leaves the loop. Otherwise the loop panics when it goes on. To delete
 // what a loop finds, collect the ranges first:
 //
-//	var expired []intervalmap.Range[int64]
-//	for span := range leases.Containing(now) {
-//		expired = append(expired, span)
+//	var canceled []intervalmap.Range[int64]
+//	for span := range bookings.Overlapping(closedFrom, closedUntil) {
+//		canceled = append(canceled, span)
 //	}
-//	for _, span := range expired {
-//		leases.Delete(span.Low, span.High)
+//	for _, span := range canceled {
+//		bookings.Delete(span.Low, span.High)
 //	}
 //
 // An iterator reads the Map when the loop runs, not when the method is called, and can be used

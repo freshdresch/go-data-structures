@@ -137,6 +137,7 @@ func (m *Map[K, V]) insert(target *leaf[K, V], position int, key K, value V) {
 // split replaces the entries of left, which must be locked, with those of grown before middle.
 // The others go to a new leaf.
 func (m *Map[K, V]) split(left *leaf[K, V], grown *revision[K, V], middle int) {
+	// Halves that shared arrays would keep each other's keys and values alive.
 	right := &leaf[K, V]{low: grown.keys[middle]}
 	right.newest.Store(&revision[K, V]{
 		keys:   slices.Clone(grown.keys[middle:]),
@@ -151,6 +152,7 @@ func (m *Map[K, V]) split(left *leaf[K, V], grown *revision[K, V], middle int) {
 		stamp:  grown.stamp,
 	}
 
+	// No writer may replace the first revision of right before it is stamped and in the index.
 	right.mu.Lock()
 	defer right.mu.Unlock()
 	m.publish(left, lower)
@@ -213,7 +215,7 @@ func (m *Map[K, V]) merge(left, right *leaf[K, V]) {
 	right.mu.Lock()
 	defer right.mu.Unlock()
 
-	// A leaf that was merged away has no next leaf, and no next pointer leads to it.
+	// A leaf that was merged away has no next leaf, and no newest revision leads to it.
 	lower, upper := left.newest.Load(), right.newest.Load()
 	if lower.next != right || !canMerge(lower, upper) {
 		return

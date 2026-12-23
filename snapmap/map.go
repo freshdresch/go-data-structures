@@ -47,6 +47,9 @@ func (a Action) String() string {
 
 // Map is an ordered map that is safe for concurrent use. The zero value is an empty map.
 // A Map must not be copied after first use.
+//
+// Get, Set, Delete, Update, and Snapshot each take effect at one instant. A [Snapshot] therefore
+// has every write that was finished, or seen by a read, before it was taken.
 type Map[K cmp.Ordered, V any] struct {
 	once  sync.Once
 	clock atomic.Uint64
@@ -101,8 +104,9 @@ func (m *Map[K, V]) Delete(key K) (V, bool) {
 // only with [Store]. Update panics if change returns an unknown [Action].
 //
 // Update calls change once, while writers of nearby keys wait. change may read the map, loop
-// over it, and take or close snapshots, but it can deadlock if it writes to the map or waits
-// for a goroutine that does. If change panics or ends the goroutine, the map does not change.
+// over it, and take or close snapshots, none of which have its change yet. It can deadlock if
+// it writes to the map or waits for a goroutine that does. If change panics or ends the
+// goroutine, the map does not change.
 func (m *Map[K, V]) Update(key K, change func(old V, present bool) (V, Action)) {
 	m.once.Do(m.initialize)
 

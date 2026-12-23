@@ -95,6 +95,46 @@ func TestSnapshotHistory(t *testing.T) {
 	}
 }
 
+func TestSparseLeavesMerge(t *testing.T) {
+	const leaves = 50
+	const keys = leaves * maxEntries
+	for name, keyAt := range map[string]func(step int) int{
+		"ascending":  func(step int) int { return step },
+		"descending": func(step int) int { return keys - 1 - step },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var m Map[int, int]
+			for key := range keys {
+				m.Set(key, key)
+			}
+			for step := range keys {
+				key := keyAt(step)
+				if key%maxEntries != 0 {
+					m.Delete(key)
+				}
+			}
+
+			var layout structure
+			assert.LessOrEqual(t, len(layout.check(t, &m)), leaves/2)
+		})
+	}
+}
+
+func TestChangingLargestKeyKeepsIndex(t *testing.T) {
+	const largest = 4 * maxEntries
+	var m Map[int, int]
+	for key := range largest {
+		m.Set(key, key)
+	}
+	m.Set(largest, largest)
+	m.Delete(largest)
+
+	index := m.index.Load()
+	m.Set(largest, largest)
+	m.Delete(largest)
+	assert.Same(t, index, m.index.Load())
+}
+
 func TestSnapshotTableIsNoLargerThanTheMapWas(t *testing.T) {
 	const spacing = 4 * maxEntries
 	const keys = 3 * maxEntries

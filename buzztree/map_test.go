@@ -237,15 +237,17 @@ func TestConcurrentClones(t *testing.T) {
 func TestConcurrentStructureChanges(t *testing.T) {
 	t.Run("merge of two shared leaves", func(t *testing.T) {
 		tree := newSortedMap(3 * maxEntries)
-		for node := range 2 {
-			for i := minEntries; i < maxEntries; i++ {
+		// One entry more than fits with the first leaf, until that leaf loses one.
+		neighbor := maxMergedEntries - minEntries + 1
+		for node, size := range []int{minEntries, neighbor} {
+			for i := size; i < maxEntries; i++ {
 				tree.Delete(sortedKey(node*maxEntries + i))
 			}
 		}
-		require.Equal(t, []int{minEntries, minEntries, maxEntries}, rootChildSizes(tree))
+		require.Equal(t, []int{minEntries, neighbor, maxEntries}, rootChildSizes(tree))
 
 		changeDuringReads(t, tree, func() { tree.Delete(sortedKey(0)) })
-		assert.Equal(t, []int{2*minEntries - 1, maxEntries}, rootChildSizes(tree))
+		assert.Equal(t, []int{maxMergedEntries, maxEntries}, rootChildSizes(tree))
 	})
 
 	t.Run("append split after a shared leaf", func(t *testing.T) {

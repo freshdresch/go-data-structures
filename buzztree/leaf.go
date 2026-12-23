@@ -78,8 +78,9 @@ func newSmallLeaf[V any](owner *owner, capacity int) *leaf[V] {
 }
 
 // newBuffer leaves a quarter spare, so steady deletes and inserts do not copy the buffer each time.
+// Its capacity covers the whole size class that Go allocates.
 func newBuffer(need int) []byte {
-	return make([]byte, 0, need+need/4)
+	return slices.Grow([]byte(nil), need+need/4)
 }
 
 func isInline(key string) bool {

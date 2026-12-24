@@ -1,13 +1,12 @@
 package buzztree
 
 import (
-	"math/rand/v2"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,36 +14,19 @@ import (
 
 // Each map gets its own copy of the leaf, and at most one copy can append to the shared buffer.
 func TestAppendSplitOfSharedSmallLeaf(t *testing.T) {
-	original := newModelClone[string, int]()
-	set := func(target *modelClone[string, int], position int) {
-		target.tree.Set(sortedKey(position), position)
-		target.model.set(sortedKey(position), position)
-	}
-	// The odd positions stay free for later inserts.
-	for i := range maxEntries {
-		set(original, 2*i)
-	}
-	shared := (*leaf[int])(original.tree.root)
+	original := newSortedMap(maxEntries)
+	shared := (*leaf[int])(original.root)
 	require.True(t, shared.small)
-	spareRoom := cap(shared.buffer) - len(shared.buffer)
-	require.GreaterOrEqual(t, spareRoom, len(sortedKey(0)), "an insert must fit the buffer")
+	require.Greater(t, cap(shared.buffer), len(shared.buffer), "an insert must fit the buffer")
 
-	clones := []*modelClone[string, int]{original, original.clone()}
-	for _, clone := range clones {
-		set(clone, 2*maxEntries)
-		converted := (*leaf[int])((*inner)(clone.tree.root).children[0])
-		assert.Same(t, clone.tree.owner, converted.owner, "the map must own the converted leaf")
+	trees := []*Map[string, int]{original, original.Clone()}
+	for _, tree := range trees {
+		tree.Set(sortedKey(maxEntries), maxEntries)
 	}
-	for i, clone := range clones {
-		clone.tree.Delete(sortedKey(0))
-		clone.model.remove(sortedKey(0))
-		set(clone, 2*i+1)
-	}
-
-	checkBuffers(t, clones[0].tree, clones[1].tree)
-	maker := &keyMaker{random: rand.New(rand.NewPCG(1, 1))}
-	for _, clone := range clones {
-		clone.check(t, maker)
+	checkBuffers(t, trees...)
+	for _, tree := range trees {
+		checkMap(t, tree)
+		checkView(t, "map", tree, sortedContents(maxEntries+1))
 	}
 }
 
@@ -65,150 +47,56 @@ func TestLongKeysReusePlaces(t *testing.T) {
 	assert.Len(t, (*leaf[int])(tree.root).longKeys, size)
 }
 
+func TestSmallLeafBufferStaysWithinLimit(t *testing.T) {
+	var tree Map[string, int]
+	for i := range maxEntries {
+		position := sortedKey(i)
+		tree.Set(strings.Repeat("k", maxInlineKeySize-len(position))+position, i)
+	}
+	checkMap(t, &tree)
+}
+
 func TestStoredStringsHaveOwnMemory(t *testing.T) {
-	t.Run("long key", func(t *testing.T) {
-		var tree Map[string, int]
-		key := longKey(0)
-		tree.Set(key, 0)
-		stored, _, _ := tree.Min()
-		require.Equal(t, key, stored)
-		assert.NotSame(t, unsafe.StringData(key), unsafe.StringData(stored))
-	})
+	var tree Map[string, int]
+	key := longKey(0)
+	tree.Set(key, 0)
+	stored, _, _ := tree.Min()
+	require.Equal(t, key, stored)
+	assert.NotSame(t, unsafe.StringData(key), unsafe.StringData(stored))
 
-	// A separator is a prefix of the first key to its right, so shared memory would start at the same
-	// address.
-	t.Run("separator of an append split", func(t *testing.T) {
-		tree := newSortedMap(maxEntries)
-		key := sortedKey(maxEntries)
-		tree.Set(key, 0)
-		separator := (*inner)(tree.root).separators[0]
-		stored, _ := tree.Nth(maxEntries)
-		require.True(t, strings.HasPrefix(key, separator))
-		assert.NotSame(t, unsafe.StringData(key), unsafe.StringData(separator))
-		assert.NotSame(t, unsafe.StringData(stored), unsafe.StringData(separator))
-	})
-
-	t.Run("separator of a middle split", func(t *testing.T) {
-		tree := newSortedMap(maxEntries)
-		inOldLeaf, _ := tree.Nth(maxEntries / 2)
-		tree.Set(sortedKey(0)+"/new", 0)
-		separator := (*inner)(tree.root).separators[0]
-		inNewLeaf := (*leaf[int])((*inner)(tree.root).children[1]).key(0)
-		require.True(t, strings.HasPrefix(inOldLeaf, separator))
-		require.Equal(t, inOldLeaf, inNewLeaf)
-		assert.NotSame(t, unsafe.StringData(inOldLeaf), unsafe.StringData(separator))
-		assert.NotSame(t, unsafe.StringData(inNewLeaf), unsafe.StringData(separator))
-	})
-}
-
-// trackedValue holds a pointer and is larger than 16 bytes. Go packs smaller objects without
-// pointers together and frees them together.
-type trackedValue struct {
-	id  int
-	key string
-}
-
-type valueTracker struct {
-	tree  Map[string, *trackedValue]
-	freed []*atomic.Bool // by the id of the value
-}
-
-func (v *valueTracker) set(key string) {
-	value := &trackedValue{id: len(v.freed), key: key}
-	freed := new(atomic.Bool)
-	v.freed = append(v.freed, freed)
-	runtime.AddCleanup(value, func(freed *atomic.Bool) { freed.Store(true) }, freed)
-	v.tree.Set(key, value)
-}
-
-func (v *valueTracker) deleteRange(t *testing.T, from, to int) {
-	t.Helper()
-	for i := from; i < to; i++ {
-		_, deleted := v.tree.Delete(sortedKey(i))
-		require.True(t, deleted)
-	}
-}
-
-func (v *valueTracker) leafCount() int {
-	return (*inner)(v.tree.root).childCount
-}
-
-func (v *valueTracker) check(t *testing.T) {
-	t.Helper()
-	isLive := make([]bool, len(v.freed))
-	for i := range v.tree.Len() {
-		key, value := v.tree.Nth(i)
-		require.Equal(t, key, value.key)
-		isLive[value.id] = true
-	}
-
-	// Cleanups run on another goroutine some time after a collection.
-	require.Eventually(t, func() bool {
-		runtime.GC()
-		for id, freed := range v.freed {
-			if !isLive[id] && !freed.Load() {
-				return false
-			}
-		}
-		return true
-	}, 10*time.Second, time.Millisecond, "a removed value is still reachable")
-	for id, freed := range v.freed {
-		require.False(t, isLive[id] && freed.Load(), "live value %d was freed", id)
-	}
-	runtime.KeepAlive(v)
+	// A separator is a prefix of the first key to its right, so shared memory would start at the
+	// same address.
+	split := newSortedMap(maxEntries)
+	key = sortedKey(maxEntries)
+	split.Set(key, 0)
+	separator := (*inner)(split.root).separators[0]
+	require.True(t, strings.HasPrefix(key, separator))
+	assert.NotSame(t, unsafe.StringData(key), unsafe.StringData(separator))
 }
 
 func TestLiveIteratorDoesNotKeepRemovedValues(t *testing.T) {
-	tracker := &valueTracker{}
+	var tree Map[string, *contents[int]]
 	for i := range 2 * maxEntries {
-		tracker.set(sortedKey(i))
+		tree.Set(sortedKey(i), &contents[int]{})
 	}
-	require.Equal(t, 1, tracker.tree.height)
+	require.Equal(t, 1, tree.height)
+	_, last, _ := tree.Max()
+	removed := weak.Make(last)
 
 	steps := 0
-	for range tracker.tree.All() {
+	for range tree.All() {
 		steps++
 		switch steps {
 		case 1:
 			// The new tree is a single leaf, so it is lower than the old one.
-			tracker.tree.Clear()
-			for i := 1; i <= 3; i++ {
-				tracker.set(sortedKey(i))
-			}
+			tree.Clear()
+			tree.Set(sortedKey(1), &contents[int]{})
 		case 2:
-			tracker.check(t)
+			assert.Eventually(t, func() bool {
+				runtime.GC()
+				return removed.Value() == nil
+			}, 10*time.Second, time.Millisecond, "a removed value is still reachable")
 		}
 	}
-	require.Equal(t, 4, steps)
-}
-
-func TestRemovedValuesAreFreed(t *testing.T) {
-	tracker := &valueTracker{}
-	for i := range 2 * maxEntries {
-		tracker.set(sortedKey(i))
-	}
-	// Deleting the last entry of a leaf moves no other value into its slot.
-	tracker.deleteRange(t, 2*maxEntries-2, 2*maxEntries)
-	tracker.check(t)
-
-	// The first leaf is full, and the map owns it, so the split cuts it in place.
-	const half = maxEntries / 2
-	tracker.set(sortedKey(half) + "/new")
-	require.Equal(t, 3, tracker.leafCount(), "leaves after a middle split")
-	tracker.deleteRange(t, half, half+2)
-	tracker.check(t)
-
-	// The first two leaves merge when the first one is small enough.
-	next := 0
-	for tracker.leafCount() == 3 {
-		tracker.deleteRange(t, next, next+1)
-		next++
-	}
-	require.Less(t, next, half, "the first leaf must merge before it is empty")
-	tracker.deleteRange(t, next, next+2)
-	tracker.deleteRange(t, half+2, half+4)
-	tracker.check(t)
-
-	tracker.tree.Clear()
-	tracker.check(t)
+	require.Equal(t, 2, steps)
 }

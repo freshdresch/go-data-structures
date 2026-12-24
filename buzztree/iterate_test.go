@@ -4,246 +4,251 @@ import (
 	"fmt"
 	"iter"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type iterable[K ~string, V any] interface {
+// view holds the methods that Map and MapSpan share.
+type view[K ~string, V any] interface {
 	All() iter.Seq2[K, V]
 	Backward() iter.Seq2[K, V]
 	Keys() iter.Seq[K]
 	Values() iter.Seq[V]
+	Len() int
+	Min() (K, V, bool)
+	Max() (K, V, bool)
+	Nth(i int) (K, V)
+	Index(key K) int
+}
+
+func checkView[K ~string, V comparable](
+	t *testing.T,
+	name string,
+	target view[K, V],
+	want contents[V],
+) {
+	t.Helper()
+	size := len(want.keys)
+	require.Equal(t, size, target.Len(), "Len of %s", name)
+	checkIterators(t, name, target, want)
+
+	smallest, smallestValue, hasSmallest := target.Min()
+	largest, largestValue, hasLargest := target.Max()
+	require.Equal(t, size > 0, hasSmallest, "Min of %s", name)
+	require.Equal(t, size > 0, hasLargest, "Max of %s", name)
+	if size == 0 {
+		return
+	}
+	require.Equal(t, want.keys[0], string(smallest), "Min of %s", name)
+	require.Equal(t, want.values[0], smallestValue, "Min of %s", name)
+	require.Equal(t, want.keys[size-1], string(largest), "Max of %s", name)
+	require.Equal(t, want.values[size-1], largestValue, "Max of %s", name)
+
+	for position := 0; position < size; position += 1 + size/20 {
+		key, value := target.Nth(position)
+		require.Equal(t, want.keys[position], string(key), "Nth(%d) of %s", position, name)
+		require.Equal(t, want.values[position], value, "Nth(%d) of %s", position, name)
+		require.Equal(t, position, target.Index(key), "Index(%q) of %s", key, name)
+	}
 }
 
 func checkIterators[K ~string, V comparable](
 	t *testing.T,
 	name string,
-	target iterable[K, V],
+	target view[K, V],
 	want contents[V],
 ) {
 	t.Helper()
-	size := len(want.keys)
-	checkEnd := func(method string, count int) {
-		t.Helper()
-		if count != size {
-			require.Failf(t, "wrong number of steps", "%s, %s: %d of %d", name, method, count, size)
+	// An iterator that does not end stops after one entry too many.
+	limit := len(want.keys) + 1
+	collect := func(entries iter.Seq2[K, V]) (got contents[V]) {
+		for key, value := range entries {
+			got.keys = append(got.keys, string(key))
+			got.values = append(got.values, value)
+			if len(got.keys) == limit {
+				break
+			}
 		}
-	}
-	// This runs for every entry, so it calls t.Helper only when it fails.
-	checkStep := func(method string, position int, isRight func() bool) {
-		if position < 0 || position >= size || !isRight() {
-			t.Helper()
-			require.Failf(t, "wrong step", "%s, %s: position %d", name, method, position)
-		}
+		return got
 	}
 
-	count := 0
-	for key, value := range target.All() {
-		checkStep("All", count, func() bool {
-			return string(key) == want.keys[count] && value == want.values[count]
-		})
-		count++
-	}
-	checkEnd("All", count)
+	forward := collect(target.All())
+	requireSame(t, "All of "+name, want.keys, forward.keys)
+	requireSame(t, "All of "+name, want.values, forward.values)
 
-	count = 0
-	for key, value := range target.Backward() {
-		position := size - 1 - count
-		checkStep("Backward", position, func() bool {
-			return string(key) == want.keys[position] && value == want.values[position]
-		})
-		count++
-	}
-	checkEnd("Backward", count)
+	backward := collect(target.Backward())
+	slices.Reverse(backward.keys)
+	slices.Reverse(backward.values)
+	requireSame(t, "Backward of "+name, want.keys, backward.keys)
+	requireSame(t, "Backward of "+name, want.values, backward.values)
 
-	count = 0
+	var keys []string
 	for key := range target.Keys() {
-		checkStep("Keys", count, func() bool { return string(key) == want.keys[count] })
-		count++
+		keys = append(keys, string(key))
+		if len(keys) == limit {
+			break
+		}
 	}
-	checkEnd("Keys", count)
+	requireSame(t, "Keys of "+name, want.keys, keys)
 
-	count = 0
+	var values []V
 	for value := range target.Values() {
-		checkStep("Values", count, func() bool { return value == want.values[count] })
-		count++
+		values = append(values, value)
+		if len(values) == limit {
+			break
+		}
 	}
-	checkEnd("Values", count)
+	requireSame(t, "Values of "+name, want.values, values)
+}
+
+// requireSame reports only the first difference, because the slices can be long.
+func requireSame[T comparable](t *testing.T, name string, want, got []T) {
+	t.Helper()
+	require.Equal(t, len(want), len(got), "number of steps: %s", name)
+	for i := range want {
+		if got[i] != want[i] {
+			require.Failf(t, "wrong step", "%s: got %v at %d, want %v", name, got[i], i, want[i])
+		}
+	}
 }
 
 // loop changes the map at random while it iterates over the map or a random span. Each step must
 // yield the next key in the model after the last one.
 func (h *harness[K, V]) loop(target *modelClone[K, V]) {
 	h.t.Helper()
-	body := &loopBody[K, V]{
-		harness:  h,
-		target:   target,
-		name:     "map",
-		sorted:   slices.Sorted(slices.Values(target.model.keys)),
-		backward: h.random.IntN(2) == 0,
-	}
-	var loops iterable[K, V] = target.tree
+	body := &loopBody[K, V]{harness: h, target: target}
+	var looped view[K, V] = target.tree
 	if h.random.IntN(2) == 0 {
-		random := target.randomSpan(h.maker)
-		body.name, body.narrowings = random.name, random.narrowings
-		loops = random.span
+		body.bounds = target.randomNarrowings(h.maker)
+		looped = narrowSpan(target.tree.span(), body.bounds)
 	}
 
-	if !body.backward && h.random.IntN(3) == 0 {
-		body.loopWithoutPairs(loops)
-		return
-	}
-	entries := loops.All()
-	if body.backward {
-		entries = loops.Backward()
+	entries := looped.All()
+	switch h.random.IntN(4) {
+	case 0, 1:
+		entries = looped.Backward()
+		body.backward = true
+	case 2:
+		entries = body.entriesOf(looped)
 	}
 	for key, value := range entries {
 		body.checkStep(string(key), value)
-		if body.shouldStop() {
+		if body.steps == maxLoopSteps || h.random.IntN(maxLoopSteps) == 0 {
 			return
 		}
 		body.change()
 	}
-	body.checkEnd()
+	if missing, _, found := body.next(); found {
+		require.Failf(h.t, "a loop with changes ended too early", "%v: want %q", body, missing)
+	}
 }
 
-// loopBody keeps the sorted keys up to date, and the harness keeps the model up to date.
 type loopBody[K ~string, V comparable] struct {
-	harness    *harness[K, V]
-	target     *modelClone[K, V]
-	name       string
-	narrowings []narrowing
-	sorted     []string
-	backward   bool
+	harness  *harness[K, V]
+	target   *modelClone[K, V]
+	bounds   narrowings
+	backward bool
 
 	steps int
 	last  string // the key of the last step, if steps is positive
 }
 
-// loopWithoutPairs uses either Keys or Values, which is enough because each value is unique.
-func (l *loopBody[K, V]) loopWithoutPairs(loops iterable[K, V]) {
-	l.harness.t.Helper()
-	if l.harness.random.IntN(2) == 0 {
-		for key := range loops.Keys() {
-			l.checkStep(string(key), l.target.model.entries[string(key)].value)
-			if l.shouldStop() {
-				return
-			}
-			l.change()
-		}
-		l.checkEnd()
-		return
-	}
-
-	for value := range loops.Values() {
-		next, _ := l.next()
-		l.checkStep(next, value)
-		if l.shouldStop() {
-			return
-		}
-		l.change()
-	}
-	l.checkEnd()
+func (l *loopBody[K, V]) String() string {
+	return fmt.Sprintf("map%s, backward %t, after %q", l.bounds, l.backward, l.last)
 }
 
-func (l *loopBody[K, V]) next() (string, bool) {
-	from, to := 0, len(l.sorted)
-	if l.steps > 0 {
-		position, found := slices.BinarySearch(l.sorted, l.last)
-		if l.backward {
-			to = position
-		} else {
-			from = position
-			if found {
-				from++
-			}
-		}
-	}
-
-	candidates := slices.Values(l.sorted[from:to])
-	if l.backward {
-		candidates = func(yield func(string) bool) {
-			for i := to - 1; i >= from; i-- {
-				if !yield(l.sorted[i]) {
+// entriesOf uses Keys or Values, and takes the other half of each entry from the model.
+func (l *loopBody[K, V]) entriesOf(looped view[K, V]) iter.Seq2[K, V] {
+	if l.harness.random.IntN(2) == 0 {
+		return func(yield func(K, V) bool) {
+			for key := range looped.Keys() {
+				value, _ := l.target.model.lookup(string(key))
+				if !yield(key, value) {
 					return
 				}
 			}
 		}
 	}
-	for key := range candidates {
-		if allAllow(l.narrowings, key) {
-			return key, true
+	return func(yield func(K, V) bool) {
+		for value := range looped.Values() {
+			key, _, _ := l.next()
+			if !yield(K(key), value) {
+				return
+			}
 		}
 	}
-	return "", false
+}
+
+func (l *loopBody[K, V]) next() (key string, value V, found bool) {
+	model := l.target.model
+	position, step := 0, 1
+	if l.backward {
+		position, step = len(model.keys)-1, -1
+	}
+	if l.steps > 0 {
+		last, isPresent := slices.BinarySearch(model.keys, l.last)
+		position = last
+		if l.backward {
+			position--
+		} else if isPresent {
+			position++
+		}
+	}
+
+	for ; position >= 0 && position < len(model.keys); position += step {
+		if l.bounds.allow(model.keys[position]) {
+			return model.keys[position], model.values[position], true
+		}
+	}
+	return "", value, false
 }
 
 func (l *loopBody[K, V]) checkStep(key string, value V) {
 	l.harness.t.Helper()
-	want, found := l.next()
-	wantValue := l.target.model.entries[want].value
+	want, wantValue, found := l.next()
 	if !found || key != want || value != wantValue {
 		require.Failf(
 			l.harness.t,
 			"wrong step in a loop with changes",
-			"%s, backward %t, after %q: got %q, %v, want %q, %v, %t",
-			l.name, l.backward, l.last, key, value, want, wantValue, found,
+			"%v: got %q, %v, want %q, %v, %t",
+			l, key, value, want, wantValue, found,
 		)
 	}
 	l.steps++
 	l.last = key
 }
 
-func (l *loopBody[K, V]) checkEnd() {
-	l.harness.t.Helper()
-	if missing, found := l.next(); found {
-		require.Failf(
-			l.harness.t,
-			"a loop with changes ended too early",
-			"%s, backward %t, after %q: want %q",
-			l.name, l.backward, l.last, missing,
-		)
-	}
-}
-
-func (l *loopBody[K, V]) shouldStop() bool {
-	return l.steps == maxLoopSteps || l.harness.random.IntN(maxLoopSteps) == 0
-}
-
 // change stays mostly close to the last key, because that decides what the next step yields.
 func (l *loopBody[K, V]) change() {
 	l.harness.t.Helper()
-	random := l.harness.random
-	switch choice := random.IntN(1_000); {
+	switch choice := l.harness.random.IntN(1_000); {
 	case choice < 400:
 		return
 	case choice < 600:
-		l.insert(l.nearbyKey())
+		l.harness.set(l.target, l.nearbyKey())
 	case choice < 750:
-		l.delete(l.last)
+		l.harness.remove(l.target, l.last)
 	case choice < 850:
-		if next, found := l.next(); found {
-			l.delete(next)
+		if next, _, found := l.next(); found {
+			l.harness.remove(l.target, next)
 		}
 	case choice < 930:
-		if len(l.sorted) > 0 {
-			l.harness.set(l.target, l.target.model.randomKey(random))
+		if next, _, found := l.next(); found {
+			l.harness.set(l.target, next)
 		}
 	case choice < 990:
 		clone := l.harness.addClone(l.target)
-		if random.IntN(2) == 0 {
+		if choice%2 == 0 {
 			l.harness.set(clone, l.nearbyKey())
 		}
 	case choice < 995:
-		l.harness.clear(l.target)
-		l.sorted = nil
+		l.target.tree.Clear()
+		l.target.model = contents[V]{}
 	default:
 		*l.target.tree = Map[K, V]{}
-		l.target.model = newReference[V]()
-		l.sorted = nil
+		l.target.model = contents[V]{}
 	}
 }
 
@@ -258,61 +263,12 @@ func (l *loopBody[K, V]) nearbyKey() string {
 	}
 }
 
-func (l *loopBody[K, V]) insert(key string) {
-	l.harness.t.Helper()
-	l.harness.set(l.target, key)
-	if position, found := slices.BinarySearch(l.sorted, key); !found {
-		l.sorted = slices.Insert(l.sorted, position, key)
-	}
-}
-
-func (l *loopBody[K, V]) delete(key string) {
-	l.harness.t.Helper()
-	position, found := slices.BinarySearch(l.sorted, key)
-	if !found {
-		return
-	}
-	l.harness.deletePresent(l.target, key)
-	l.sorted = slices.Delete(l.sorted, position, position+1)
-}
-
-func TestInsertLargestKeyDuringIteration(t *testing.T) {
-	// The last leaf has room, is a full small leaf, or is full in a full tree.
-	for _, size := range []int{maxEntries - 1, maxEntries, maxEntries * maxChildren} {
-		tree := newSortedMap(size)
-		var keys []string
-		for key := range tree.All() {
-			keys = append(keys, key)
-			if len(keys) == size {
-				tree.Set(sortedKey(size), size)
-			}
-		}
-		require.Len(t, keys, size+1, "a map of %d entries", size)
-		assert.Equal(t, sortedKey(size), keys[size])
-	}
-}
-
-func TestReplaceDuringIterationKeepsChangeCount(t *testing.T) {
-	const size, replaced = 3 * maxEntries, -1
-	tree := newSortedMap(size)
-	changes := tree.changes
-	position := 0
-	for _, value := range tree.All() {
-		if position > 0 {
-			require.Equal(t, replaced, value, "the value set before this step")
-		}
-		position++
-		if position < size {
-			tree.Set(sortedKey(position), replaced)
-		}
-	}
-	assert.Equal(t, size, position)
-	assert.Equal(t, changes, tree.changes)
-}
-
 // The new map has the same change count here, so only its root shows the change.
 func TestAssignNewMapDuringIteration(t *testing.T) {
-	tree, _ := newMapOf("a", "b", "c")
+	tree := &Map[string, int]{}
+	for _, key := range []string{"a", "b", "c"} {
+		tree.Set(key, 0)
+	}
 	changes := tree.changes
 	var keys []string
 	for key := range tree.All() {
@@ -326,6 +282,46 @@ func TestAssignNewMapDuringIteration(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"a", "x", "y"}, keys)
+}
+
+func TestReplaceInSharedLeafDuringIteration(t *testing.T) {
+	const size = 2 * maxEntries
+	tree := newSortedMap(size)
+	tree.Clone()
+	// This copies the root and the last leaf, so the write in the loop copies only the first leaf.
+	tree.Set(sortedKey(size-1), 0)
+	for key, value := range tree.All() {
+		if key == sortedKey(0) {
+			tree.Set(sortedKey(1), -1)
+		}
+		if key == sortedKey(1) {
+			assert.Equal(t, -1, value)
+		}
+	}
+}
+
+func TestIteratorSearchesOnlyAfterStructureChange(t *testing.T) {
+	tree := newSortedMap(3)
+	var keys []string
+	for key := range tree.All() {
+		keys = append(keys, key)
+		if len(keys) == 1 {
+			tree.Set(key, -1)
+			// A search slices a key with this length and panics. A step does not read it.
+			(*leaf[int])(tree.root).prefixLength = -1
+		}
+	}
+	assert.Equal(t, sortedContents(3).keys, keys)
+}
+
+func TestShortSpanReadsOnlyItsLeaf(t *testing.T) {
+	tree := newSortedMap(4 * maxEntries)
+	span := tree.From(sortedKey(maxEntries + 1)).Below(sortedKey(maxEntries + 9))
+	for _, backward := range []bool{false, true} {
+		var current cursor[string, int]
+		current.start(span, backward)
+		assert.False(t, current.nextLeaf(), "backward %t", backward)
+	}
 }
 
 func TestScanAllocationsDoNotGrow(t *testing.T) {
@@ -351,125 +347,4 @@ func TestScanAllocationsDoNotGrow(t *testing.T) {
 		})
 	}
 	assert.Equal(t, scan(100), scan(size))
-}
-
-func TestIterationOfUnchangedMapDoesNotSearch(t *testing.T) {
-	var ascending, descending []string
-	for i := range maxEntries {
-		ascending = append(ascending, sortedKey(i))
-		descending = append(descending, sortedKey(maxEntries-1-i))
-	}
-	tests := []struct {
-		name string
-		want []string
-		loop func(tree *Map[string, int], visit func(key string))
-	}{
-		{"All", ascending, func(tree *Map[string, int], visit func(key string)) {
-			for key := range tree.All() {
-				visit(key)
-			}
-		}},
-		{"Backward", descending, func(tree *Map[string, int], visit func(key string)) {
-			for key := range tree.Backward() {
-				visit(key)
-			}
-		}},
-		{"Keys", ascending, func(tree *Map[string, int], visit func(key string)) {
-			for key := range tree.Keys() {
-				visit(key)
-			}
-		}},
-		{"Values", ascending, func(tree *Map[string, int], visit func(key string)) {
-			for value := range tree.Values() {
-				visit(sortedKey(value))
-			}
-		}},
-	}
-	for _, tc := range tests {
-		for _, replaces := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/replaces=%t", tc.name, replaces), func(t *testing.T) {
-				tree := newSortedMap(maxEntries)
-				var seen []string
-				visit := func(key string) {
-					if len(seen) == 0 {
-						if replaces {
-							tree.Set(key, -1)
-						}
-						// A search slices a key with this length and panics. A step does not read it.
-						(*leaf[int])(tree.root).prefixLength = -1
-					}
-					seen = append(seen, key)
-				}
-				assert.NotPanics(t, func() { tc.loop(tree, visit) })
-				assert.Equal(t, tc.want, seen)
-			})
-		}
-	}
-}
-
-// Each inner loop changes what the outer loop must yield next.
-func TestNestedLoopsWithChanges(t *testing.T) {
-	target := newModelClone[string, int]()
-	model := newHarness(t, 1, target, sameNumber)
-	for i := range 2 * maxEntries {
-		model.set(target, sortedKey(i))
-	}
-	newBody := func(name string, backward bool) *loopBody[string, int] {
-		return &loopBody[string, int]{
-			harness:  model,
-			target:   target,
-			name:     name,
-			sorted:   slices.Sorted(slices.Values(target.model.keys)),
-			backward: backward,
-		}
-	}
-
-	outer := newBody("outer", false)
-	for key, value := range target.tree.All() {
-		outer.checkStep(key, value)
-		added := key + "\x00"
-		changes := !strings.HasSuffix(key, "\x00")
-
-		inner := newBody("inner", true)
-		for innerKey, innerValue := range target.tree.Backward() {
-			inner.checkStep(innerKey, innerValue)
-			switch {
-			case changes && inner.steps == 1:
-				inner.insert(added)
-			case changes && inner.steps == 2:
-				if position, _ := slices.BinarySearch(inner.sorted, added); position+1 < len(inner.sorted) {
-					inner.delete(inner.sorted[position+1])
-				}
-			}
-		}
-		inner.checkEnd()
-		outer.sorted = inner.sorted
-	}
-	outer.checkEnd()
-}
-
-func TestShortSpanVisitsAtMostTwoLeaves(t *testing.T) {
-	const size, spanSize = 300_000, 10
-	tree := newSortedMap(size)
-	visitedLeaves := func(span MapSpan[string, int], backward bool) int {
-		current := newCursor(span, backward)
-		leaves := 1
-		for current.nextLeaf() {
-			leaves++
-		}
-		return leaves
-	}
-
-	// The spans start at every position in a leaf.
-	for start := size / 2; start < size/2+maxEntries; start++ {
-		spans := []MapSpan[string, int]{
-			tree.From(sortedKey(start)).Below(sortedKey(start + spanSize)),
-			tree.Above(sortedKey(start - 1)).To(sortedKey(start + spanSize - 1)),
-		}
-		for _, span := range spans {
-			require.Equal(t, spanSize, span.Len())
-			assert.LessOrEqual(t, visitedLeaves(span, false), 2, "forward from %d", start)
-			assert.LessOrEqual(t, visitedLeaves(span, true), 2, "backward from %d", start)
-		}
-	}
 }

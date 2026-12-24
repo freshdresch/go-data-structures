@@ -27,7 +27,9 @@ that avoids payload copies and uses different ownership requirements.
 ## Run the comparison
 
 Run from the repository root with Go, Git, and `benchstat` on the path. Linux also needs `lscpu`
-and `taskset`. macOS needs at least 10 CPUs. See [runner requirements](../scripts/README.md).
+and `taskset`. macOS needs at least 10 CPUs. The installed Go must be 1.27.0 or later, because this
+script and `scripts/crossbeam-bench.sh` set `GOTOOLCHAIN=local` and build the benchmark module.
+See [runner requirements](../scripts/README.md).
 
 ```bash
 scripts/ring-compare-bench.sh -rounds 10 -benchtime 200ms -seed 12345
@@ -124,6 +126,10 @@ Keep raw data, source snapshots, profiles, binaries, and archives outside tracke
 Use `.local/` for temporary development evidence. Delete superseded experiments and evidence
 for resolved investigations as soon as they are no longer needed. Retain accepted baselines
 and evidence needed for unresolved investigations until they are replaced or resolved.
+
+## Ordered map
+
+The [`orderedmap`](orderedmap/doc.go) package compares [`buzztree`](../buzztree/README.md) with `tidwall/btree`, `statedb/part`, `sorted.Map` from `golang.org/x/exp`, and the built-in map. It covers lookups, scans, seeks, positions, inserts, deletes, writes after a clone, memory, and the cost of garbage collection, with generated keys or with the keys in a file. The [`buzztree` README](../buzztree/README.md#measurements) has the results and the commands to run it.
 
 ## Work queue benchmarks
 

@@ -24,18 +24,20 @@ type cursor[K ~string, V any] struct {
 	changes uint64
 }
 
-func newCursor[K ~string, V any](span MapSpan[K, V], backward bool) cursor[K, V] {
-	result := cursor[K, V]{
-		source:   span.source,
-		low:      span.low,
-		high:     span.high,
-		backward: backward,
+// start fills a zero c in place, because copying a returned cursor slows scans of small maps.
+func (c *cursor[K, V]) start(span MapSpan[K, V], backward bool) {
+	c.source = span.source
+	c.low = span.low
+	c.high = span.high
+	c.backward = backward
+	if span.source == nil {
+		return
 	}
-	if span.source != nil {
-		result.path = make([]step, 0, span.source.height)
-		result.seek()
+
+	if span.source.height > 0 {
+		c.path = make([]step, 0, span.source.height)
 	}
-	return result
+	c.seek()
 }
 
 func (c *cursor[K, V]) seek() {
@@ -84,10 +86,10 @@ func (c *cursor[K, V]) findRange() {
 	size := len(c.leaf.heads)
 	c.from, c.to = 0, size
 	if !c.low.allowsAbove(c.leaf.key(0)) {
-		c.from = c.leaf.countBelow(c.low.key, c.low.isEqualBeforeLow())
+		c.from = c.leaf.countBelow(c.low.key, c.low.excludesKey())
 	}
 	if !c.high.allowsBelow(c.leaf.key(size - 1)) {
-		c.to = c.leaf.countBelow(c.high.key, c.high.isEqualWithinHigh())
+		c.to = c.leaf.countBelow(c.high.key, c.high.includesKey())
 	}
 }
 
@@ -148,7 +150,8 @@ func (c *cursor[K, V]) seekPast(last string) {
 }
 
 func (s MapSpan[K, V]) firstEntry(backward bool) (K, V, bool) {
-	current := newCursor(s, backward)
+	var current cursor[K, V]
+	current.start(s, backward)
 	for current.from >= current.to {
 		if !current.nextLeaf() {
 			var key K
@@ -162,7 +165,8 @@ func (s MapSpan[K, V]) firstEntry(backward bool) (K, V, bool) {
 
 func (s MapSpan[K, V]) entries(backward bool) iter.Seq2[K, V] {
 	return func(yield func(K, V) bool) {
-		current := newCursor(s, backward)
+		var current cursor[K, V]
+		current.start(s, backward)
 		for {
 			for current.from < current.to {
 				index := current.index()
@@ -193,7 +197,7 @@ func (s MapSpan[K, V]) entries(backward bool) iter.Seq2[K, V] {
 // The map may change during iteration. Each step yields the entry with the smallest key that is
 // greater than the last one. A loop that keeps inserting keys ahead of the iterator does not end.
 //
-// A key can keep up to 20 KiB of its node alive. To keep one for long, copy it with strings.Clone.
+// Each key can keep more memory alive than its own, as described for [Map].
 func (m *Map[K, V]) All() iter.Seq2[K, V] {
 	return m.span().All()
 }
@@ -204,21 +208,21 @@ func (m *Map[K, V]) All() iter.Seq2[K, V] {
 // The map may change during iteration. Each step yields the entry with the largest key that is
 // less than the last one. A loop that keeps inserting keys ahead of the iterator does not end.
 //
-// A key can keep up to 20 KiB of its node alive. To keep one for long, copy it with strings.Clone.
+// Each key can keep more memory alive than its own, as described for [Map].
 func (m *Map[K, V]) Backward() iter.Seq2[K, V] {
 	return m.span().Backward()
 }
 
 // Keys returns an iterator over the keys in order. The map may change during iteration, as
-// described for All.
+// described for [Map.All].
 //
-// A key can keep up to 20 KiB of its node alive. To keep one for long, copy it with strings.Clone.
+// Each key can keep more memory alive than its own, as described for [Map].
 func (m *Map[K, V]) Keys() iter.Seq[K] {
 	return m.span().Keys()
 }
 
 // Values returns an iterator over the values in key order. The map may change during iteration, as
-// described for All.
+// described for [Map.All].
 func (m *Map[K, V]) Values() iter.Seq[V] {
 	return m.span().Values()
 }
@@ -228,7 +232,7 @@ func (m *Map[K, V]) Values() iter.Seq[V] {
 //
 // The map may change during iteration, as described for [Map.All].
 //
-// A key can keep up to 20 KiB of its node alive. To keep one for long, copy it with strings.Clone.
+// Each key can keep more memory alive than its own, as described for [Map].
 func (s MapSpan[K, V]) All() iter.Seq2[K, V] {
 	return s.entries(false)
 }
@@ -238,7 +242,7 @@ func (s MapSpan[K, V]) All() iter.Seq2[K, V] {
 //
 // The map may change during iteration, as described for [Map.Backward].
 //
-// A key can keep up to 20 KiB of its node alive. To keep one for long, copy it with strings.Clone.
+// Each key can keep more memory alive than its own, as described for [Map].
 func (s MapSpan[K, V]) Backward() iter.Seq2[K, V] {
 	return s.entries(true)
 }
@@ -250,10 +254,11 @@ func (s MapSpan[K, V]) Backward() iter.Seq2[K, V] {
 // Keys returns an iterator over the keys of the span in order. The map may change during
 // iteration, as described for [Map.All].
 //
-// A key can keep up to 20 KiB of its node alive. To keep one for long, copy it with strings.Clone.
+// Each key can keep more memory alive than its own, as described for [Map].
 func (s MapSpan[K, V]) Keys() iter.Seq[K] {
 	return func(yield func(K) bool) {
-		current := newCursor(s, false)
+		var current cursor[K, V]
+		current.start(s, false)
 		for {
 			for current.from < current.to {
 				key := current.leaf.key(current.index())
@@ -278,7 +283,8 @@ func (s MapSpan[K, V]) Keys() iter.Seq[K] {
 // iteration, as described for [Map.All].
 func (s MapSpan[K, V]) Values() iter.Seq[V] {
 	return func(yield func(V) bool) {
-		current := newCursor(s, false)
+		var current cursor[K, V]
+		current.start(s, false)
 		for {
 			for current.from < current.to {
 				index := current.index()

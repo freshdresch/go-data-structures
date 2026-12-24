@@ -118,7 +118,7 @@ func (m *Map[K, V]) splitForAppend(
 		room = max(room, len(key))
 	}
 	right = newFixedLeaf[V](m.owner)
-	right.buffer = make([]byte, 0, room)
+	right.buffer = emptyBuffer(room)
 	right.insertAt(0, key, value)
 	return left, separator, right
 }
@@ -234,6 +234,7 @@ func (m *Map[K, V]) dropSingleChildRoots() {
 	}
 }
 
+// mergeChild reports whether it merged the child at index with a neighbor.
 func (m *Map[K, V]) mergeChild(parent *inner, index int, isLeaf bool) bool {
 	sizeOf, minSize, maxMergedSize := innerSize, minChildren, maxMergedChildren
 	if isLeaf {

@@ -22,12 +22,16 @@ func (*noCopy) Unlock() {}
 // Several goroutines can read a Map at once. If any goroutine calls Set or Delete, the callers
 // must synchronize every access.
 //
+// After ranges are removed, a Map keeps up to two empty nodes of its tree for later. With 8-byte
+// keys and values, they take less than 3 KB.
+//
 // To empty a Map, assign Map[K, V]{} to it, but not while a loop over it runs.
 type Map[K cmp.Ordered, V comparable] struct {
 	_ noCopy
 
-	root *node[K, V]
-	size int
+	root  *node[K, V]
+	size  int
+	spare spareNodes[K, V]
 
 	// changes counts the calls to Set and Delete, so that a loop notices each of them.
 	changes uint64
@@ -181,18 +185,21 @@ func (m *Map[K, V]) repair(way *path[K, V], countBefore int, fillLeft bool) {
 	canCombine := way.leaf.count() < countBefore
 	for level := way.depth - 1; level >= 0; level-- {
 		current := way.steps[level]
-		current.parent.repairChild(current.index, canCombine, fillLeft)
+		current.parent.repairChild(current.index, canCombine, fillLeft, &m.spare)
 		fillLeft = false
 	}
 
 	if m.root.count() > maxEntries {
-		root := newInner[K, V]()
+		root := m.spare.takeInner()
 		root.insertChild(0, m.root)
-		root.splitChild(0, fillLeft)
+		root.splitChild(0, fillLeft, &m.spare)
 		m.root = root
 	}
 	if !m.root.isLeaf() && m.root.count() == 1 {
-		m.root = m.root.children[0]
+		removed := m.root
+		m.root = removed.children[0]
+		removed.removeChild(0)
+		m.spare.keep(removed)
 	}
 }
 

@@ -61,6 +61,40 @@ func newInner[K cmp.Ordered, V comparable]() *node[K, V] {
 	}
 }
 
+// spareNodes holds up to one leaf and one inner node that left the tree, so that a split does not
+// have to allocate. A map whose ranges move forward removes and needs leaves in turn.
+type spareNodes[K cmp.Ordered, V comparable] struct {
+	leaf, inner *node[K, V]
+}
+
+func (s *spareNodes[K, V]) takeLeaf() *node[K, V] {
+	leaf := s.leaf
+	if leaf == nil {
+		return newLeaf[K, V]()
+	}
+	s.leaf = nil
+	return leaf
+}
+
+func (s *spareNodes[K, V]) takeInner() *node[K, V] {
+	inner := s.inner
+	if inner == nil {
+		return newInner[K, V]()
+	}
+	s.inner = nil
+	return inner
+}
+
+// keep expects an empty node of full capacity that is no longer in the tree. It replaces an earlier
+// one of its kind.
+func (s *spareNodes[K, V]) keep(removed *node[K, V]) {
+	if removed.isLeaf() {
+		s.leaf = removed
+		return
+	}
+	s.inner = removed
+}
+
 func (n *node[K, V]) isLeaf() bool {
 	return n.children == nil
 }
@@ -196,15 +230,17 @@ func (n *node[K, V]) replaceRanges(start, stop int, parts []entry[K, V]) {
 }
 
 // repairChild restores the number of entries of a child after a change, and stores its end again.
-func (n *node[K, V]) repairChild(index int, canCombine, fillLeft bool) {
-	count := n.children[index].count()
+func (n *node[K, V]) repairChild(index int, canCombine, fillLeft bool, spare *spareNodes[K, V]) {
+	child := n.children[index]
+	count := child.count()
 	switch {
 	case count == 0:
 		n.removeChild(index)
+		spare.keep(child)
 	case count > maxEntries:
-		n.splitChild(index, fillLeft)
+		n.splitChild(index, fillLeft, spare)
 	case canCombine && count < minEntries:
-		n.combineChildren(max(index-1, 0))
+		n.combineChildren(max(index-1, 0), spare)
 	default:
 		n.storeEnd(index)
 	}
@@ -234,13 +270,13 @@ func (n *node[K, V]) removeChild(index int) {
 }
 
 // splitChild divides a child into halves, or leaves its left part full if fillLeft is true.
-func (n *node[K, V]) splitChild(index int, fillLeft bool) {
+func (n *node[K, V]) splitChild(index int, fillLeft bool, spare *spareNodes[K, V]) {
 	left := n.children[index]
 	var right *node[K, V]
 	if left.isLeaf() {
-		right = newLeaf[K, V]()
+		right = spare.takeLeaf()
 	} else {
-		right = newInner[K, V]()
+		right = spare.takeInner()
 	}
 
 	leftCount := left.count() / 2
@@ -255,7 +291,7 @@ func (n *node[K, V]) splitChild(index int, fillLeft bool) {
 
 // combineChildren makes one node of the child at index and the next one, or divides their entries
 // evenly if they are too many.
-func (n *node[K, V]) combineChildren(index int) {
+func (n *node[K, V]) combineChildren(index int, spare *spareNodes[K, V]) {
 	left, right := n.children[index], n.children[index+1]
 	total := left.count() + right.count()
 	if total > maxCombined {
@@ -268,6 +304,7 @@ func (n *node[K, V]) combineChildren(index int) {
 	divide(left, right, total)
 	n.storeEnd(index)
 	n.removeChild(index + 1)
+	spare.keep(right)
 }
 
 // divide moves entries between two neighbors, so that left has leftCount of them.

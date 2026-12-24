@@ -2,9 +2,13 @@ package rangemap
 
 import (
 	"cmp"
+	"fmt"
 	"math/bits"
+	"runtime"
+	"slices"
 	"testing"
 	"unsafe"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,8 +89,44 @@ func requireNode[K cmp.Ordered, V comparable](
 	return all
 }
 
+func nodesOf[K cmp.Ordered, V comparable](current *node[K, V]) []*node[K, V] {
+	nodes := []*node[K, V]{current}
+	for _, child := range current.children {
+		nodes = append(nodes, nodesOf(child)...)
+	}
+	return nodes
+}
+
+func requireSpareNodes[K cmp.Ordered, V comparable](t *testing.T, ranges *Map[K, V]) {
+	t.Helper()
+	var inTree []*node[K, V]
+	if ranges.root != nil {
+		inTree = nodesOf(ranges.root)
+	}
+	if leaf := ranges.spare.leaf; leaf != nil {
+		require.False(t, slices.Contains(inTree, leaf), "spare leaf in the tree")
+		require.True(t, leaf.isLeaf())
+		require.Empty(t, leaf.ranges)
+		require.Equal(t, nodeCapacity, cap(leaf.ranges))
+		require.Zero(t, cap(leaf.ends))
+		requireUnusedZero(t, leaf.ranges)
+	}
+	if inner := ranges.spare.inner; inner != nil {
+		require.False(t, slices.Contains(inTree, inner), "spare inner node in the tree")
+		require.False(t, inner.isLeaf())
+		require.Empty(t, inner.children)
+		require.Empty(t, inner.ends)
+		require.Equal(t, nodeCapacity, cap(inner.children))
+		require.Equal(t, nodeCapacity, cap(inner.ends))
+		require.Zero(t, cap(inner.ranges))
+		requireUnusedZero(t, inner.children)
+		requireUnusedZero(t, inner.ends)
+	}
+}
+
 func requireStructure[K cmp.Ordered, V comparable](t *testing.T, ranges *Map[K, V]) tree[K, V] {
 	t.Helper()
+	requireSpareNodes(t, ranges)
 	if ranges.root == nil {
 		require.Zero(t, ranges.Len())
 		return tree[K, V]{}
@@ -187,4 +227,82 @@ func TestRootLeafGrowsAndStays(t *testing.T) {
 	requireRootGrowsAndStays(t, func(int) struct{} { return struct{}{} })
 	requireRootGrowsAndStays(t, func(i int) byte { return byte(i) })
 	requireRootGrowsAndStays(t, func(i int) [5]int { return [5]int{4: i} })
+}
+
+// requireNoAllocations counts over all steps, because an average would hide a rare allocation.
+func requireNoAllocations(t *testing.T, step func()) {
+	t.Helper()
+	const steps = 20_000
+	allocations := testing.AllocsPerRun(1, func() {
+		for range steps {
+			step()
+		}
+	})
+	require.Zero(t, allocations)
+}
+
+func TestSteadyWritesDoNotAllocate(t *testing.T) {
+	if testing.CoverMode() == "atomic" {
+		t.Skip("skipped like the other allocation test, whose counts atomic coverage changes")
+	}
+
+	t.Run("ranges that move forward", func(t *testing.T) {
+		const count = 4000
+		var ranges Map[int, int]
+		next := 0
+		add := func() {
+			ranges.Set(4*next, 4*next+2, next)
+			next++
+		}
+		for range count {
+			add()
+		}
+		requireNoAllocations(t, func() {
+			add()
+			oldest := 4 * (next - 1 - count)
+			ranges.Delete(oldest, oldest+2)
+		})
+		require.Equal(t, count, ranges.Len())
+	})
+
+	// The first count makes the root an inner node and a leaf by turns.
+	for _, count := range []int{maxEntries, 64 * maxEntries} {
+		t.Run(fmt.Sprintf("last leaf by turns after %d ranges", count), func(t *testing.T) {
+			var ranges Map[int, int]
+			for i := range count {
+				ranges.Set(4*i, 4*i+2, i)
+			}
+			leaves := requireStructure(t, &ranges).leaves
+			ranges.Set(4*count, 4*count+2, count)
+			require.Equal(t, leaves+1, requireStructure(t, &ranges).leaves)
+
+			requireNoAllocations(t, func() {
+				ranges.Delete(4*count, 4*count+2)
+				ranges.Set(4*count, 4*count+2, count)
+			})
+		})
+	}
+}
+
+func TestEmptiedMapReleasesNodes(t *testing.T) {
+	const count = 10_000
+	var ranges Map[int, int]
+	for i := range count {
+		ranges.Set(4*i, 4*i+2, i)
+	}
+	var nodes []weak.Pointer[node[int, int]]
+	for _, current := range nodesOf(ranges.root) {
+		nodes = append(nodes, weak.Make(current))
+	}
+
+	ranges.Delete(0, 4*count)
+	runtime.GC()
+	held := 0
+	for _, pointer := range nodes {
+		if pointer.Value() != nil {
+			held++
+		}
+	}
+	assert.LessOrEqual(t, held, 3, "more than the root, one leaf, and one inner node")
+	runtime.KeepAlive(&ranges)
 }

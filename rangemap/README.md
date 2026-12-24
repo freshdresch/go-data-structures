@@ -185,7 +185,7 @@ To include the last key, use an end that is one past it.
 - Do not copy a map after first use. `go vet` reports copies.
 - Use pointers for large values, because a change can move dozens of them.
 - `Find`, a change to a few ranges, and the first result of a loop take logarithmic time in the number of ranges. Leaving a loop early skips the rest of its work. One `Set` or `Delete` over very many ranges takes time in proportion to their number. Over 1 million ranges, it took about 8 ms.
-- Most writes allocate nothing. A write allocates when a leaf splits, and removed leaves are not reused. While 4,000 separate ranges moved forward, a `Set` with its `Delete` allocated 0.03 times on average.
+- Most writes allocate nothing. A write allocates when a node splits and the map has no removed one to use again. A map keeps at most one removed leaf and one removed inner node, which take less than 3 KB with 8-byte keys and values. While 4,000 separate ranges moved forward, a `Set` with its `Delete` allocated nothing. When 5% of the segments of a stream arrived 100,000 segments late, the map needed a new leaf about once in 20,000 segments.
 - A map keeps the strings that it got as bounds. A piece of a larger string keeps all of it in memory, and `strings.Clone` avoids that.
 
 ## How it works
@@ -275,8 +275,8 @@ Each figure is the median of 5 runs, which varied by up to a factor of 2.7.
 |---|---|---|---|---|
 | 1 million ranges after random writes, for each range | 46 B | 54 B | 70 B | not measured |
 | 1 million ranges set in ascending order, for each range | 27 B | 76 B | 104 B | 28 B |
-| A whole map with 1 range | 200 B | 456 B | 208 B | 48 B |
-| A whole map with 10 ranges | 488 B | 1,064 B | 832 B | 408 B |
+| A whole map with 1 range | 224 B | 456 B | 208 B | 48 B |
+| A whole map with 10 ranges | 512 B | 1,064 B | 832 B | 408 B |
 
 The queries of all of these allocate nothing. An overwrite of a random range allocates less than once in 100 writes with `rangemap`, and once on average with `regiontree`.
 

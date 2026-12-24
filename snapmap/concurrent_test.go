@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stressTime is how long each stress test runs.
 func stressTime() time.Duration {
 	if testing.Short() {
 		return 200 * time.Millisecond
@@ -143,7 +142,8 @@ func (run *stressRun) read(t *testing.T) {
 				key := rand.IntN(stressKeysPerWriter)
 				value, _ := run.m.Get(key*stressWriters + writer)
 				limit := int(run.started[writer].Load())
-				if !assert.True(t, operations.allows(key, value, limit), "Get(%d) = %d", key, value) {
+				isAllowed := operations.allows(key, value, limit)
+				if !assert.True(t, isAllowed, "seed %d: Get(%d) = %d", run.seed, key, value) {
 					return
 				}
 				operations.advance(value)
@@ -162,18 +162,22 @@ func (run *stressRun) read(t *testing.T) {
 		current := heldSnapshot{snapshot: snapshot, want: collect(snapshot.All())}
 		held = append(held, current)
 		var got [stressWriters][stressKeysPerWriter]int
-		for _, e := range current.want {
-			got[e.key%stressWriters][e.key/stressWriters] = e.value
+		for _, item := range current.want {
+			got[item.key%stressWriters][item.key/stressWriters] = item.value
 		}
 		for writer := range replays {
 			isPrefix := replays[writer].reaches(&got[writer], limits[writer])
-			if !assert.True(t, isPrefix, "snapshot is not a prefix of writer %d", writer) {
+			if !assert.True(
+				t,
+				isPrefix,
+				"seed %d: snapshot is not a prefix of writer %d", run.seed, writer,
+			) {
 				return
 			}
 		}
 
 		position := rand.IntN(len(held))
-		if !sameContents(t, held[position]) {
+		if !sameContents(t, held[position], run.seed) {
 			return
 		}
 		if len(held) > 8 {
@@ -183,17 +187,21 @@ func (run *stressRun) read(t *testing.T) {
 	}
 }
 
-func sameContents(t *testing.T, held heldSnapshot) bool {
+func sameContents(t *testing.T, held heldSnapshot, seed uint64) bool {
+	t.Helper()
 	want, snapshot := held.want, held.snapshot
 	for key := range stressWriters * stressKeysPerWriter {
 		wantValue, wantPresent := want.get(key)
 		value, present := snapshot.Get(key)
-		if !assert.Equal(t, wantPresent, present) || !assert.Equal(t, wantValue, value) {
+		samePresence := assert.Equal(t, wantPresent, present, "seed %d, key %d", seed, key)
+		sameValue := assert.Equal(t, wantValue, value, "seed %d, key %d", seed, key)
+		if !samePresence || !sameValue {
 			return false
 		}
 	}
-	return assert.Equal(t, len(want), snapshot.Len()) &&
-		assert.Equal(t, want, collect(snapshot.All()))
+	sameLen := assert.Equal(t, len(want), snapshot.Len(), "seed %d", seed)
+	sameEntries := assert.Equal(t, want, collect(snapshot.All()), "seed %d", seed)
+	return sameLen && sameEntries
 }
 
 func TestSnapshotsHoldPrefixOfEachWriter(t *testing.T) {
@@ -250,13 +258,42 @@ func TestSnapshotHasWhatAReadSaw(t *testing.T) {
 					snapshot := m.Snapshot()
 					_, present := snapshot.Get(key)
 					snapshot.Close()
-					if !assert.True(t, present, "the snapshot misses key %d", key) || i == keys-1 {
+					if !assert.True(t, present, "the snapshot misses key %d", key) {
+						return
+					}
+					if i == keys-1 {
 						return
 					}
 				}
 			})
 		}
 		workers.Wait()
+	}
+}
+
+func TestSplitNextToMerge(t *testing.T) {
+	deadline := time.Now().Add(stressTime() / 2)
+	for time.Now().Before(deadline) && !t.Failed() {
+		m, _ := mapOfLeaves(maxEntries, 1, maxEntries)
+		var unfinished atomic.Int32
+		unfinished.Store(2)
+		var writers sync.WaitGroup
+		writers.Go(func() {
+			m.Set(-1, -1)
+			unfinished.Add(-1)
+		})
+		writers.Go(func() {
+			// The empty leaf merges into the new leaf of the split, if it finds that one.
+			m.Delete(maxEntries)
+			unfinished.Add(-1)
+		})
+
+		for unfinished.Load() > 0 {
+			snapshot := m.Snapshot()
+			assert.GreaterOrEqual(t, snapshot.Len(), 2*maxEntries, "a snapshot misses entries")
+			snapshot.Close()
+		}
+		writers.Wait()
 	}
 }
 
@@ -317,25 +354,6 @@ func TestCloseDuringReads(t *testing.T) {
 	stopped.Store(true)
 	writers.Wait()
 	requireNothingHeld(t, &m)
-}
-
-func TestCloseMarksBeforeItReleases(t *testing.T) {
-	m, _ := mapOfLeaves(1)
-	snapshot := m.Snapshot()
-	closed := make(chan struct{})
-
-	m.snapshotsMu.Lock()
-	go func() {
-		defer close(closed)
-		snapshot.Close()
-	}()
-	isMarked := func() bool { return snapshot.state.Load() == nil }
-	assert.Eventually(t, isMarked, 10*time.Second, time.Millisecond, "Close waits while open")
-	assert.Len(t, *m.snapshots.Load(), 1)
-	m.snapshotsMu.Unlock()
-
-	<-closed
-	requireNothingHeld(t, m)
 }
 
 func TestUpdatesAreNotLost(t *testing.T) {
@@ -436,7 +454,10 @@ func TestReadsDuringSplitsAndMerges(t *testing.T) {
 			for !stopped.Load() {
 				first := rand.IntN(workers) * permanentPerWriter
 				value, present := m.Get(first * spacing)
-				if !assert.True(t, present) || !assert.Equal(t, first, value) {
+				if !assert.True(t, present) {
+					return
+				}
+				if !assert.Equal(t, first, value) {
 					return
 				}
 

@@ -48,6 +48,7 @@ func TestAdapters(t *testing.T) {
 	for _, impl := range implementations() {
 		t.Run(impl.name, func(t *testing.T) {
 			tested := impl.newMap()
+			snapshots, hasSnapshots := tested.(snapshotter)
 			rng := rand.New(rand.NewPCG(seed(t), 0))
 			var model, frozen []entry
 			var view snapshotView
@@ -76,24 +77,22 @@ func TestAdapters(t *testing.T) {
 						require.Equal(t, model[position].value, value, "step %d, key %q", step, key)
 					}
 				case 3:
-					if !impl.scans {
+					if !hasSnapshots {
 						continue
 					}
 					limit := 1 + rng.IntN(50)
-					visited := collectScan(tested.scan, key, limit)
+					visited := collectScan(snapshots.scan, key, limit)
 					require.Equal(t, expectedScan(model, key, limit), visited, "step %d", step)
 				}
 
-				if !impl.scans || step%snapshotEvery != 0 {
+				if !hasSnapshots || step%snapshotEvery != 0 {
 					continue
 				}
 				if view != nil {
 					assert.Equal(t, frozen, collectScan(view.scan, "", len(keys)), "step %d", step)
 					view.close()
 				}
-				maps, ok := tested.(snapshotter)
-				require.True(t, ok, "%s must be a snapshotter", impl.name)
-				view = maps.takeSnapshot()
+				view = snapshots.takeSnapshot()
 				frozen = expectedScan(model, "", len(keys))
 			}
 

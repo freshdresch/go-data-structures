@@ -59,14 +59,14 @@ live: cherry 7
 
 ## When to use it
 
-Use `snapmap` when several goroutines on several cores write to one large map, and you also need keys in order, consistent scans, or snapshots. With 1 million keys and 11 goroutines on 11 cores, it finished 5.3 million writes per second, and each call took about 2.1 µs. A [`tidwall/btree`](https://github.com/tidwall/btree) behind a `sync.RWMutex` finished 1.0 million, at about 10.6 µs for each call.
+Use `snapmap` when several goroutines on several cores write to one large map, and you also need keys in order, consistent scans, or snapshots. With 1 million keys and 11 goroutines on 11 cores, it finished 5.3 million `Set` and `Delete` calls per second, and each call took about 2.1 µs. A quarter of those calls changed nothing. A [`tidwall/btree`](https://github.com/tidwall/btree) behind a `sync.RWMutex` finished 1.0 million, at about 10.6 µs for each call.
 
 Choose something else in these cases. The figures are from the [measurements](#measurements).
 
-- One goroutine or one core uses the map. Use a B-tree, behind a lock if you need one. On 1 core with 1 million keys, a write took 1.2 µs with `snapmap` and 0.8 µs with the locked B-tree.
+- One goroutine or one core uses the map. Use a B-tree, behind a lock if you need one. On 1 core with 1 million keys, a write call took 1.2 µs with `snapmap` and 0.8 µs with the locked B-tree.
 - Writes are rare, and you mostly scan or take snapshots. Use a B-tree behind a lock. If long scans must not block writers, copy the tree under the lock and scan the copy, because that copy takes constant time. A scan of 10,000 entries took 40 µs on 1 core with `snapmap` and 24 µs with either B-tree.
 - You run very many short scans over the live map. Each one takes a snapshot of its own. On 11 cores, `snapmap` finished 1.8 million scans of one entry per second, and the locked B-tree 8.7 million. If your goroutines can share one `Snapshot`, `snapmap` finished 15 million.
-- The map is small, many goroutines write to it, and you do not need consistent scans. Use [`skipmap`](https://github.com/zhangyunhao116/skipmap). With 1,000 keys on 11 cores, it finished 17 million writes per second, and `snapmap` 7.5 million.
+- The map is small, many goroutines write to it, and you do not need consistent scans. Use [`skipmap`](https://github.com/zhangyunhao116/skipmap). With 1,000 keys on 11 cores, it finished 17 million write calls per second, and `snapmap` 7.5 million.
 - Your keys only grow. All inserts then go to the same small group of entries, and more cores do not help. On 11 cores, `snapmap` finished 3.2 million inserts in ascending order per second, and the locked B-tree 6.8 million.
 - You do not need keys in order. Use `sync.Map` or another concurrent hash map. None was measured here.
 
@@ -94,7 +94,8 @@ The zero value of `Map` is an empty map. All methods of `Map` and `Snapshot` are
 ### Snapshots and loops
 
 - Call `Close` on every `Snapshot`. An open snapshot keeps the entries of its time alive, though never more than those plus the current ones. A snapshot that you never close does so for as long as the map lives.
-- Each open snapshot also slows down writes, `Map.Snapshot`, and `Close` a little.
+- A write that changes an entry checks each open snapshot, so keep at most some hundreds open. In one rough run, `Set` on a map with 1,000 keys took 117 ns with no snapshot open, 147 ns with 100, and 507 ns with 1,000. Open snapshots also slow down `Map.Snapshot` and `Close`.
+- A read of a snapshot can wait for a short time while a writer hands over old entries to it. `Map.Get` never waits.
 - After `Close`, the other methods of the snapshot panic, and so does the start of a loop. A second `Close` does nothing.
 - A loop over a `Map` takes its own snapshot and closes it when the loop ends. The loop body can write to the map, and the loop does not see those writes. With `iter.Pull2`, the snapshot stays open until the sequence ends or you call `stop`.
 
@@ -220,7 +221,7 @@ go test ./snapmap
 go test -race ./snapmap
 ```
 
-Splits and merges are far more common with small leaves, which shows some ordering bugs that the normal sizes hide. This [script](../scripts/snapmap-small-leaves.sh) runs the tests against a temporary copy of the package with leaves of 4 entries:
+Run them also with this [script](../scripts/snapmap-small-leaves.sh), which finds ordering bugs that a normal run often misses. It tests a temporary copy of the package with leaves of 4 entries, so that splits and merges are far more common, and its writers pause at random between the steps of a write:
 
 ```sh
 scripts/snapmap-small-leaves.sh

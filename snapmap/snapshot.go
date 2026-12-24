@@ -14,6 +14,8 @@ const closedMessage = "snapmap: use of closed Snapshot"
 //
 // After [Snapshot.Close], every other method panics, and so does the start of a loop. A method
 // or a loop that is running during Close either gives the right result or panics.
+//
+// Unlike [Map.Get], a read can wait for a short time while a writer hands over old entries.
 type Snapshot[K cmp.Ordered, V any] struct {
 	state atomic.Pointer[snapshotState[K, V]] // nil after Close
 }
@@ -35,7 +37,8 @@ func (m *Map[K, V]) Snapshot() *Snapshot[K, V] {
 	m.snapshotsMu.Lock()
 	defer m.snapshotsMu.Unlock()
 
-	// The index comes first, so that each of its leaves has a stamp of at most now.
+	// The index is loaded before the clock advances, so that each of its leaves has a stamp of
+	// at most now.
 	index := m.index.Load()
 	now := m.clock.Load()
 	state := &snapshotState[K, V]{owner: m, time: now, index: index}

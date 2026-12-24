@@ -20,6 +20,8 @@ type mix struct {
 
 func runMix(b *testing.B, loaded orderedMap, keys []string, shares mix) {
 	b.Helper()
+	// Only a load with scans uses this, and it runs only maps that have scans.
+	scanned, _ := loaded.(snapshotter)
 	runParallel(b, func(rng *rand.Rand) func() int {
 		sum := 0
 		visit := func(_ string, value int) {
@@ -37,7 +39,7 @@ func runMix(b *testing.B, loaded orderedMap, keys []string, shares mix) {
 			case choice < shares.sets+shares.removes:
 				loaded.remove(key)
 			case choice < shares.sets+shares.removes+shares.scans:
-				loaded.scan(key, mixedScanEntries, visit)
+				scanned.scan(key, mixedScanEntries, visit)
 			default:
 				value, found := loaded.get(key)
 				if found {
@@ -75,10 +77,7 @@ func BenchmarkMixed(b *testing.B) {
 
 func BenchmarkMixedWithScans(b *testing.B) {
 	cache := new(keyCache)
-	for _, impl := range implementations() {
-		if !impl.scans {
-			continue
-		}
+	for _, impl := range snapshotters() {
 		for _, size := range sizes {
 			b.Run(fmt.Sprintf("impl=%s/size=%d", impl.name, size), func(b *testing.B) {
 				keys := cache.keys(b, size)
@@ -93,26 +92,24 @@ type scanFunc func(from string, limit int, visit func(key string, value int))
 type scanRow struct {
 	name string
 	// prepare loads a map and returns how to scan it, and how to release what that needs.
-	prepare func(b *testing.B, keys []string) (scanFunc, func())
+	prepare func(keys []string) (scanFunc, func())
 }
 
 func scanRows() []scanRow {
 	var rows []scanRow
-	for _, impl := range implementations() {
-		if !impl.scans {
-			continue
-		}
+	for _, impl := range snapshotters() {
 		rows = append(rows, scanRow{
 			name: impl.name,
-			prepare: func(_ *testing.B, keys []string) (scanFunc, func()) {
-				return load(impl.newMap(), keys).scan, func() {}
+			prepare: func(keys []string) (scanFunc, func()) {
+				loaded := load(impl.newMap(), keys).(snapshotter)
+				return loaded.scan, func() {}
 			},
 		})
 	}
 
 	return append(rows, scanRow{
 		name: "snapmapshared",
-		prepare: func(_ *testing.B, keys []string) (scanFunc, func()) {
+		prepare: func(keys []string) (scanFunc, func()) {
 			loaded := new(snapmapMap)
 			load(loaded, keys)
 			view := loaded.takeSnapshot()
@@ -129,7 +126,7 @@ func BenchmarkScan(b *testing.B) {
 			name := fmt.Sprintf("load=scan%d/impl=%s/size=%d", limit, row.name, size)
 			b.Run(name, func(b *testing.B) {
 				keys := cache.keys(b, size)
-				scan, release := row.prepare(b, keys)
+				scan, release := row.prepare(keys)
 				defer release()
 
 				runParallel(b, func(rng *rand.Rand) func() int {
@@ -172,10 +169,7 @@ func BenchmarkInsertAscending(b *testing.B) {
 
 func BenchmarkWriteWithOpenSnapshot(b *testing.B) {
 	cache := new(keyCache)
-	for _, impl := range implementations() {
-		if !impl.scans {
-			continue
-		}
+	for _, impl := range snapshotters() {
 		for _, size := range sizes {
 			b.Run(fmt.Sprintf("impl=%s/size=%d", impl.name, size), func(b *testing.B) {
 				keys := cache.keys(b, size)
@@ -193,9 +187,9 @@ func BenchmarkWriteWithOpenSnapshot(b *testing.B) {
 
 func BenchmarkSnapshot(b *testing.B) {
 	cache := new(keyCache)
-	for _, impl := range implementations() {
+	for _, impl := range snapshotters() {
 		// The snapshot of lockedbtree is the same Copy as that of copiedbtree.
-		if !impl.scans || impl.name == "lockedbtree" {
+		if impl.name == "lockedbtree" {
 			continue
 		}
 		for _, size := range []int{1000, 1000000} {

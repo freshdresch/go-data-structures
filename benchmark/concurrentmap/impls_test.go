@@ -2,6 +2,7 @@ package concurrentmap
 
 import (
 	"iter"
+	"slices"
 	"sync"
 
 	"github.com/tidwall/btree"
@@ -14,12 +15,12 @@ type orderedMap interface {
 	get(key string) (int, bool)
 	set(key string, value int)
 	remove(key string)
-	// scan visits up to limit entries, which must be positive, from the first key not below from.
-	scan(from string, limit int, visit func(key string, value int))
 }
 
 type snapshotter interface {
 	orderedMap
+	// scan visits up to limit entries, which must be positive, from the first key not below from.
+	scan(from string, limit int, visit func(key string, value int))
 	takeSnapshot() snapshotView
 }
 
@@ -29,27 +30,33 @@ type snapshotView interface {
 }
 
 type implementation struct {
-	name string
-	// scans says that the map has scan and is a snapshotter.
-	scans  bool
+	name   string
 	newMap func() orderedMap
 }
 
 func implementations() []implementation {
 	return []implementation{
-		{name: "snapmap", scans: true, newMap: func() orderedMap {
+		{name: "snapmap", newMap: func() orderedMap {
 			return new(snapmapMap)
 		}},
-		{name: "lockedbtree", scans: true, newMap: func() orderedMap {
+		{name: "lockedbtree", newMap: func() orderedMap {
 			return new(lockedBTree)
 		}},
-		{name: "copiedbtree", scans: true, newMap: func() orderedMap {
+		{name: "copiedbtree", newMap: func() orderedMap {
 			return new(copiedBTree)
 		}},
 		{name: "skipmap", newMap: func() orderedMap {
 			return skipmapMap{entries: skipmap.New[string, int]()}
 		}},
 	}
+}
+
+// snapshotters returns the implementations whose maps are a snapshotter.
+func snapshotters() []implementation {
+	return slices.DeleteFunc(implementations(), func(impl implementation) bool {
+		_, ok := impl.newMap().(snapshotter)
+		return !ok
+	})
 }
 
 type snapmapMap struct {
@@ -186,8 +193,4 @@ func (m skipmapMap) set(key string, value int) {
 
 func (m skipmapMap) remove(key string) {
 	m.entries.Delete(key)
-}
-
-func (m skipmapMap) scan(string, int, func(string, int)) {
-	panic("skipmap has no scan from a key")
 }

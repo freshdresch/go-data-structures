@@ -50,6 +50,8 @@ func (a Action) String() string {
 //
 // Get, Set, Delete, Update, and Snapshot each take effect at one instant. A [Snapshot] therefore
 // has every write that was finished, or seen by a read, before it was taken.
+//
+// A write that changes an entry checks each open Snapshot, so keep at most some hundreds open.
 type Map[K cmp.Ordered, V any] struct {
 	once  sync.Once
 	clock atomic.Uint64

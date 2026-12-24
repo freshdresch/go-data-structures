@@ -158,7 +158,7 @@ func (n *node[K, V]) withChild(position int, child *node[K, V]) *node[K, V] {
 	return copied
 }
 
-// without returns a copy of n that does not have removed, or nil if n has nothing else.
+// without returns nil if n has nothing but removed.
 func (n *node[K, V]) without(removed *leaf[K, V]) *node[K, V] {
 	position := n.positionFor(removed.low)
 	if n.children != nil {

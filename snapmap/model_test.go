@@ -27,8 +27,8 @@ func ascending(count int) model {
 }
 
 func (md model) find(key int) (int, bool) {
-	return slices.BinarySearchFunc(md, key, func(e entry, key int) int {
-		return cmp.Compare(e.key, key)
+	return slices.BinarySearchFunc(md, key, func(item entry, key int) int {
+		return cmp.Compare(item.key, key)
 	})
 }
 
@@ -73,6 +73,7 @@ func collect(sequence iter.Seq2[int, int]) model {
 }
 
 func requireEntries(t *testing.T, want model, sequence iter.Seq2[int, int], label string) {
+	t.Helper()
 	got := collect(sequence)
 	if !slices.Equal(want, got) {
 		require.Equal(t, want, got, label)
@@ -81,6 +82,7 @@ func requireEntries(t *testing.T, want model, sequence iter.Seq2[int, int], labe
 
 // requireContents checks every method that reads, with the keys around low and high as probes.
 func requireContents(t *testing.T, want model, view reader, low, high int) {
+	t.Helper()
 	requireEntries(t, want, view.All(), "All")
 
 	first, _ := want.find(low)
@@ -106,6 +108,7 @@ type structure struct {
 }
 
 func (s *structure) check(t *testing.T, m *Map[int, int]) []*leaf[int, int] {
+	t.Helper()
 	root := m.index.Load()
 	if root == nil {
 		return nil
@@ -146,6 +149,7 @@ func (s *structure) check(t *testing.T, m *Map[int, int]) []*leaf[int, int] {
 }
 
 func indexedLeaves(t *testing.T, n *node[int, int]) (leaves []*leaf[int, int], height int) {
+	t.Helper()
 	require.NotEmpty(t, n.lows)
 	require.LessOrEqual(t, len(n.lows), maxChildren)
 	if n.children == nil {
@@ -247,6 +251,7 @@ func FuzzMap(f *testing.F) {
 }
 
 func requireDelete(t *testing.T, m *Map[int, int], want model, key int) model {
+	t.Helper()
 	wantValue, wantPresent := want.get(key)
 	value, present := m.Delete(key)
 	require.Equal(t, wantPresent, present, "Delete(%d)", key)
@@ -262,6 +267,7 @@ func requireUpdate(
 	action Action,
 	next int,
 ) model {
+	t.Helper()
 	wantValue, wantPresent := want.get(key)
 	m.Update(key, func(old int, present bool) (int, Action) {
 		require.Equal(t, wantPresent, present, "Update(%d)", key)

@@ -218,6 +218,10 @@ func TestConcurrentLoops(t *testing.T) {
 }
 
 func TestLoopsDoNotAllocate(t *testing.T) {
+	if testing.CoverMode() == "atomic" {
+		t.Skip("with -race, atomic coverage counters keep the compiler from inlining the iterators")
+	}
+
 	ranges := ascending(2000)
 	sum := 0
 	allocations := testing.AllocsPerRun(10, func() {

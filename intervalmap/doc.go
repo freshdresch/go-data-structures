@@ -1,6 +1,7 @@
 // Package intervalmap provides an ordered map from ranges of keys to values. The ranges can
 // overlap. A [Map] finds the ranges that contain a key or overlap another range, in order, and
-// skips whole groups of the others.
+// skips whole groups of the others. If ranges must never overlap, use
+// [github.com/freshdresch/go-data-structures/rangemap].
 //
 // # Ends of ranges
 //

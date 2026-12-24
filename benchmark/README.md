@@ -19,7 +19,7 @@ benchmark suite.
 
 ## Interval map
 
-The [`intervalmap` benchmarks](intervalmap) are a module of their own, because one of the libraries that they compare needs Go 1.27. The [package README](../intervalmap/README.md#measurements) has the results and the commands.
+The [`intervalmap` benchmarks](intervalmap) are a module of their own, so run them from their folder. The [package README](../intervalmap/README.md#measurements) has the results and the commands.
 
 ## Range map
 

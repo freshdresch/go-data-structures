@@ -1,6 +1,7 @@
 // Package rangemap provides an ordered map from ranges of keys to values, in which every key has
 // at most one value. Setting a range in a [Map] overwrites whatever it covers, and neighbors that
-// touch and have equal values become one range.
+// touch and have equal values become one range. If ranges can overlap, use
+// [github.com/freshdresch/go-data-structures/intervalmap].
 //
 // # Ends of ranges
 //

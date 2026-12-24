@@ -93,9 +93,9 @@ Other libraries are a better choice in these cases:
 
 - **IP addresses:** [`gaissmai/interval`](https://github.com/gaissmai/interval) keeps IPv4 and IPv6 apart in one tree and takes ranges that include their last address. It can also find the most specific range around a point and the ranges inside a range, loop backward, and keep old versions of the tree. Readers of an old version need no lock while another goroutine makes a new one. It needs Go 1.27.
 - **Several values for one range, or keys with a comparison function:** [`rdleal/intervalst`](https://github.com/rdleal/intervalst) has both. It also has rank, select, floor, and ceiling, and it can save a tree. Several goroutines can share one, because it takes a lock on every call.
-- **Ranges that never overlap, with cutting and merging:** gVisor's [`segment`](https://github.com/google/gvisor/tree/master/pkg/segment) package has them for integer keys. It is a template that generates code, not a package to import directly.
+- **Ranges that never overlap, with cutting and merging:** use [`rangemap`](../rangemap/README.md).
 
-`intervalmap` does not cut or merge ranges. A program that must keep its ranges apart has to check with `Overlapping` before it calls `Set`.
+`intervalmap` does not cut or merge ranges. To refuse a range that overlaps another, check with `Overlapping` before you call `Set`.
 
 ## Ends of ranges
 

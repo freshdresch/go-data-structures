@@ -143,7 +143,7 @@ Use `rangemap` when a later range replaces an earlier one, and the keys are inte
 - **Compared with [`regiontree`](https://github.com/RaduBerinde/axisds):** `rangemap` took about half the time or less for lookups and loops, and about a fifth or less for writes. `regiontree` can also compute a new value from the old one, clone a map cheaply, loop backward over a part of the map, and use keys with a comparison function.
 - **For very few ranges that only hold keys,** such as the acknowledged data of one connection, a small slice that is scanned from the start is the fastest: 6 ns for each segment against 21 ns with 1 range on average, and 8 ns against 16 ns with 10.
 
-`rangemap` does not hold ranges that overlap. It also has no index by size, so an allocator that looks for a large enough gap needs one of its own.
+`rangemap` does not hold ranges that overlap. Use [`intervalmap`](../intervalmap/README.md) for those. `rangemap` also has no index by size, so an allocator that looks for a large enough gap needs one of its own.
 
 ## Values must be true for every key
 

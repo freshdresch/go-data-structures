@@ -253,6 +253,7 @@ func TestSnapshotHasWhatAReadSaw(t *testing.T) {
 					key := order[i]
 					_, seen := m.Get(key)
 					for !seen {
+						runtime.Gosched()
 						_, seen = m.Get(key)
 					}
 					snapshot := m.Snapshot()

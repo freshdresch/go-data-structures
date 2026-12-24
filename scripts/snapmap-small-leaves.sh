@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Runs the snapmap tests against a temporary copy with very small leaves and index nodes, whose
-# writers pause at random after each step that readers can see. Splits, merges, and reads in the
+# writers pause at random after each pointer that they store. Splits, merges, and reads in the
 # middle of a write are then far more common, which shows ordering bugs that a normal run often
 # misses.
 #
@@ -24,14 +24,16 @@ set_constant() {
 	mv "$copy/$file.new" "$copy/$file"
 }
 
-cp "$repo"/snapmap/{index,leaf,map,snapshot}.go "$copy"
+cp "$repo"/snapmap/*.go "$copy"
+rm "$copy"/*_test.go
 set_constant leaf.go maxEntries 4
 set_constant leaf.go minEntries 2
 set_constant leaf.go maxMergedEntries 3
 set_constant index.go maxChildren 4
 
 # In the overlay, this package takes the place of sync/atomic.
-cat >"$copy/atomic.go" <<'EOF'
+mkdir "$copy/atomic"
+cat >"$copy/atomic/atomic.go" <<'EOF'
 package atomic
 
 import (
@@ -54,21 +56,19 @@ func (p *Pointer[T]) Store(value *T) {
 	}
 }
 EOF
-for file in leaf.go map.go snapshot.go; do
+replacements="\"$repo/snapmap/atomic/atomic.go\": \"$copy/atomic/atomic.go\""
+for path in "$copy"/*.go; do
+	file=${path##*/}
 	sed 's|"sync/atomic"|"github.com/freshdresch/go-data-structures/snapmap/atomic"|' \
-		"$copy/$file" >"$copy/$file.new"
-	mv "$copy/$file.new" "$copy/$file"
+		"$path" >"$path.new"
+	mv "$path.new" "$path"
+	if grep -q 'sync/atomic' "$path"; then
+		echo "snapmap-small-leaves: cannot replace sync/atomic in snapmap/$file" >&2
+		exit 1
+	fi
+	replacements+=", \"$repo/snapmap/$file\": \"$path\""
 done
-
-cat >"$copy/overlay.json" <<EOF
-{"Replace": {
-	"$repo/snapmap/atomic/atomic.go": "$copy/atomic.go",
-	"$repo/snapmap/index.go": "$copy/index.go",
-	"$repo/snapmap/leaf.go": "$copy/leaf.go",
-	"$repo/snapmap/map.go": "$copy/map.go",
-	"$repo/snapmap/snapshot.go": "$copy/snapshot.go"
-}}
-EOF
+echo "{\"Replace\": {$replacements}}" >"$copy/overlay.json"
 
 cd "$repo"
 # Vet fails on a package that exists only in the overlay.

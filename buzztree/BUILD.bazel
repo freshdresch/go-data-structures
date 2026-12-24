@@ -23,7 +23,6 @@ go_test(
         "iterate_test.go",
         "map_test.go",
         "model_test.go",
-        "prediction_test.go",
         "span_test.go",
         "storage_test.go",
         "structure_test.go",

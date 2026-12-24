@@ -40,13 +40,13 @@ func (b bound) allowsBelow(key string) bool {
 	}
 }
 
-// isEqualBeforeLow reports whether a low bound leaves out a key equal to it.
-func (b bound) isEqualBeforeLow() bool {
+// excludesKey reports whether b leaves out its own key. It is false if b has no key.
+func (b bound) excludesKey() bool {
 	return b.kind == exclusive
 }
 
-// isEqualWithinHigh reports whether a high bound includes a key equal to it.
-func (b bound) isEqualWithinHigh() bool {
+// includesKey reports whether b allows its own key. It is false if b has no key.
+func (b bound) includesKey() bool {
 	return b.kind == inclusive
 }
 
@@ -172,14 +172,14 @@ func (s MapSpan[K, V]) lowRank() int {
 	if s.low.kind == unbounded {
 		return 0
 	}
-	return s.source.countBelow(s.low.key, s.low.isEqualBeforeLow())
+	return s.source.countBelow(s.low.key, s.low.excludesKey())
 }
 
 func (s MapSpan[K, V]) highRank() int {
 	if s.high.kind == unbounded {
 		return s.source.length
 	}
-	return s.source.countBelow(s.high.key, s.high.isEqualWithinHigh())
+	return s.source.countBelow(s.high.key, s.high.includesKey())
 }
 
 // Len returns the number of entries in the span. It does not walk the entries.
@@ -198,22 +198,22 @@ func (s MapSpan[K, V]) ranks() (before, length int) {
 
 // Min returns the entry with the smallest key in the span. It reports false if the span is empty.
 //
-// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
+// The key can keep more memory alive than its own, as described for [Map].
 func (s MapSpan[K, V]) Min() (K, V, bool) {
 	return s.firstEntry(false)
 }
 
 // Max returns the entry with the largest key in the span. It reports false if the span is empty.
 //
-// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
+// The key can keep more memory alive than its own, as described for [Map].
 func (s MapSpan[K, V]) Max() (K, V, bool) {
 	return s.firstEntry(true)
 }
 
 // Nth returns the entry at position i in key order, counted from 0 at the start of the span. It
-// panics if i is negative or not less than Len.
+// panics if i is negative or not less than [MapSpan.Len].
 //
-// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
+// The key can keep more memory alive than its own, as described for [Map].
 func (s MapSpan[K, V]) Nth(i int) (K, V) {
 	before, length := s.ranks()
 	if i < 0 || i >= length {

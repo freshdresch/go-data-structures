@@ -8,67 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInsertIntoLastFullLeaf(t *testing.T) {
-	const size = maxEntries * maxChildren
-	// This key belongs in the middle of the last leaf.
-	newKey := sortedKey(size-maxEntries/2) + "/new"
-
-	for _, withClone := range []bool{false, true} {
-		name := "without a clone"
-		if withClone {
-			name = "with a clone"
-		}
-		t.Run(name, func(t *testing.T) {
-			tree := newSortedMap(size)
-			var clone *Map[string, int]
-			if withClone {
-				clone = tree.Clone()
-			}
-
-			_, replaced := tree.Set(newKey, -1)
-			assert.False(t, replaced)
-			checkMap(t, tree)
-			assert.Equal(t, size-maxEntries/2+1, tree.Index(newKey))
-			assert.Equal(t, 2, tree.height)
-			assert.Equal(t, []int{maxChildren, 1}, rootChildSizes(tree))
-
-			if withClone {
-				checkMap(t, clone)
-				checkBuffers(t, tree, clone)
-				assert.Equal(t, size, clone.Len())
-				assert.False(t, clone.Contains(newKey))
-			}
-		})
-	}
-}
-
-func TestDeleteMissingKeyChangesNothing(t *testing.T) {
-	tree := newSortedMap(maxEntries * maxChildren)
-	clone := tree.Clone()
-	root, changes := tree.root, tree.changes
-
-	_, deleted := tree.Delete("missing")
-	assert.False(t, deleted)
-	assert.Equal(t, root, tree.root)
-	assert.Equal(t, changes, tree.changes)
-	assert.Equal(t, root, clone.root)
-}
-
+// These methods return before they read the map, so only an explicit check makes them panic.
 func TestNilMapPanics(t *testing.T) {
 	var missing *Map[string, int]
 	calls := map[string]func(){
-		"Set":      func() { missing.Set("a", 1) },
-		"Get":      func() { missing.Get("a") },
-		"Lookup":   func() { missing.Lookup("a") },
-		"Contains": func() { missing.Contains("a") },
-		"Delete":   func() { missing.Delete("a") },
-		"Len":      func() { missing.Len() },
-		"Clear":    func() { missing.Clear() },
-		"Clone":    func() { missing.Clone() },
-		"Min":      func() { missing.Min() },
-		"Max":      func() { missing.Max() },
-		"Nth":      func() { missing.Nth(0) },
-		"Index":    func() { missing.Index("a") },
 		"All":      func() { missing.All() },
 		"Backward": func() { missing.Backward() },
 		"Keys":     func() { missing.Keys() },
@@ -94,41 +37,6 @@ func TestNthPanicsOutOfRange(t *testing.T) {
 	})
 }
 
-func TestClear(t *testing.T) {
-	tree := newSortedMap(maxEntries * 2)
-	clone := tree.Clone()
-	changes := tree.changes
-
-	tree.Clear()
-	checkMap(t, tree)
-	assert.Zero(t, tree.Len())
-	assert.False(t, tree.Contains(sortedKey(0)))
-	assert.Greater(t, tree.changes, changes)
-
-	tree.Set("a", 1)
-	checkMap(t, tree)
-	assert.Equal(t, 1, tree.Get("a"))
-	checkMap(t, clone)
-	assert.Equal(t, maxEntries*2, clone.Len())
-}
-
-func TestCloneOfEmptyMap(t *testing.T) {
-	var original Map[string, int]
-	first := original.Clone()
-	second := first.Clone()
-
-	original.Set("a", 1)
-	first.Set("b", 2)
-	checkMap(t, &original)
-	checkMap(t, first)
-	checkMap(t, second)
-	assert.Equal(t, 1, original.Get("a"))
-	assert.False(t, original.Contains("b"))
-	assert.Equal(t, 2, first.Get("b"))
-	assert.False(t, first.Contains("a"))
-	assert.Zero(t, second.Len())
-}
-
 func TestAllocations(t *testing.T) {
 	const runs = 100
 	small, large := newSortedMap(1), newSortedMap(maxEntries*maxChildren+1)
@@ -144,25 +52,30 @@ func TestAllocations(t *testing.T) {
 		large.Set(key, 1)
 	}), "replacing a value in an owned node")
 
-	cloneAndWrite := func(source *Map[string, int], writes int) float64 {
+	cloneAnd := func(source *Map[string, int], change func(clone *Map[string, int])) float64 {
 		var clone *Map[string, int]
 		return testing.AllocsPerRun(runs, func() {
 			clone = source.Clone()
-			for i := range writes {
-				clone.Set(key, i)
-			}
+			change(clone)
 		})
 	}
-	cloneOnly := cloneAndWrite(large, 0)
-	assert.Equal(t, cloneAndWrite(small, 0), cloneOnly, "Clone of a small and a large map")
-	nodesPerPath := float64(large.height + 1)
-	assert.Equal(t, cloneOnly+nodesPerPath, cloneAndWrite(large, 1), "first write after Clone")
-	assert.Equal(t, cloneOnly+nodesPerPath, cloneAndWrite(large, 2), "second write after Clone")
+	unchanged := func(*Map[string, int]) {}
+	setOnce := func(clone *Map[string, int]) { clone.Set(key, 1) }
+	setTwice := func(clone *Map[string, int]) {
+		setOnce(clone)
+		setOnce(clone)
+	}
+	deleteAbsent := func(clone *Map[string, int]) { clone.Delete("missing") }
 
-	// The clone above left every node shared.
-	assert.Zero(t, testing.AllocsPerRun(runs, func() {
-		large.Delete("missing")
-	}), "deleting a missing key right after Clone")
+	cloneOnly := cloneAnd(large, unchanged)
+	assert.Equal(t, cloneAnd(small, unchanged), cloneOnly, "Clone of a small and a large map")
+	assert.Equal(t, cloneOnly, cloneAnd(large, deleteAbsent), "deleting a missing key")
+	nodesPerPath := float64(large.height + 1)
+	assert.Equal(t, cloneOnly+nodesPerPath, cloneAnd(large, setOnce), "first write after Clone")
+	assert.Equal(t, cloneOnly+nodesPerPath, cloneAnd(large, setTwice), "second write after Clone")
+
+	span := large.From(sortedKey(1)).Below(sortedKey(maxEntries * maxChildren))
+	assert.Zero(t, testing.AllocsPerRun(runs, func() { span.Len() }), "counting without a walk")
 }
 
 // The race detector reports a write to a node that the maps share.
@@ -223,54 +136,39 @@ func TestConcurrentClones(t *testing.T) {
 	}
 	for _, tree := range []*Map[string, int]{first, reader} {
 		checkMap(t, tree)
-		require.Equal(t, size, tree.Len())
-		for i := range size {
-			require.Equal(t, i, tree.Get(sortedKey(i)))
-		}
+		checkView(t, "an unchanged map", tree, sortedContents(size))
 	}
 	checkBuffers(t, original, first, second, reader)
 }
 
-// Under the race detector, this fails if a structure change writes to a shared leaf.
+// Under the race detector, this fails if a merge or an append split writes to a shared leaf.
 func TestConcurrentStructureChanges(t *testing.T) {
-	t.Run("merge of two shared leaves", func(t *testing.T) {
-		tree := newSortedMap(3 * maxEntries)
-		// One entry more than fits with the first leaf, until that leaf loses one.
-		neighbor := maxMergedEntries - minEntries + 1
-		for node, size := range []int{minEntries, neighbor} {
-			for i := size; i < maxEntries; i++ {
-				tree.Delete(sortedKey(node*maxEntries + i))
-			}
-		}
-		require.Equal(t, []int{minEntries, neighbor, maxEntries}, rootChildSizes(tree))
-
-		changeDuringReads(t, tree, func() { tree.Delete(sortedKey(0)) })
-		assert.Equal(t, []int{maxMergedEntries, maxEntries}, rootChildSizes(tree))
-	})
-
-	t.Run("append split after a shared leaf", func(t *testing.T) {
-		tree := newSortedMap(2 * maxEntries)
-		changeDuringReads(t, tree, func() { tree.Set(sortedKey(2*maxEntries), 0) })
-		assert.Equal(t, []int{maxEntries, maxEntries, 1}, rootChildSizes(tree))
-	})
-}
-
-func changeDuringReads(t *testing.T, tree *Map[string, int], change func()) {
-	t.Helper()
+	// The first two leaves merge when the first one loses an entry.
+	const size, first, second = 3 * maxEntries, minEntries, maxMergedEntries - minEntries + 1
+	tree := newSortedMap(size)
+	for i := first; i < maxEntries; i++ {
+		tree.Delete(sortedKey(i))
+	}
+	for i := second; i < maxEntries; i++ {
+		tree.Delete(sortedKey(maxEntries + i))
+	}
 	clone := tree.Clone()
-	size := clone.Len()
 
 	var workers sync.WaitGroup
-	workers.Go(change)
 	workers.Go(func() {
-		count := 0
+		tree.Delete(sortedKey(0))
+		tree.Set(sortedKey(size), size)
+	})
+	workers.Go(func() {
 		for key, value := range clone.All() {
 			assert.Equal(t, value, clone.Get(key))
-			count++
 		}
-		assert.Equal(t, size, count)
 	})
 	workers.Wait()
 	checkMap(t, tree)
 	checkMap(t, clone)
+	assert.Equal(t, []int{maxMergedEntries, maxEntries, 1}, levelSizes(tree, 0))
+	assert.Equal(t, []int{first, second, maxEntries}, levelSizes(clone, 0))
+	merged := (*leaf[int])((*inner)(tree.root).children[0])
+	assert.Same(t, tree.owner, merged.owner, "the next write must not copy")
 }

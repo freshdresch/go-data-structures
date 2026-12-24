@@ -59,13 +59,15 @@ its position now: -1
 
 Use `buzztree` when you need string keys in order and you search or scan them, especially if the keys share long prefixes or the map is large enough for garbage collection cost to matter.
 
-Choose something else in these cases, based on the [benchmarks](#measurements) with tenant keys:
+Choose something else in these cases, based on the [benchmarks](#measurements), with tenant keys unless a case names others:
 
 - If you do not need order, use a Go map. In a map of 1 million keys, its lookups and random inserts are more than four times as fast.
-- If you build or scan very many small maps, [`tidwall/btree`](https://github.com/tidwall/btree) is faster. It builds a map of 10 keys in 0.43 µs, against 0.75 µs, and scans it in 17 ns, against 35 ns. Its lookups are slower than those of `buzztree`, at both 10 and 1,000 keys.
+- If you build or scan very many small maps, [`tidwall/btree`](https://github.com/tidwall/btree) is faster. It builds a map of 10 keys in 0.61 µs, against 0.99 µs, and scans it in 17 ns, against 35 ns. Its lookups are slower than those of `buzztree`, at both 10 and 1,000 keys.
 - If allocation rate matters, note that random inserts allocate 318 bytes per key in total, against 71 for `tidwall/btree`, which keeps the caller's key instead of copying it. Sorted inserts allocate 89 against 52.
 - If you delete most of a large map and keep the rest, a map that lost 90% of its keys keeps 142 bytes per remaining key, against 96 for `tidwall/btree`.
-- If random inserts or writes after a clone dominate, [`statedb/part`](https://github.com/cilium/statedb) is faster.
+- If you scan keys of more than 256 bytes, or short words, `tidwall/btree` is faster. With 1 million keys of 300 bytes, a scan takes 29 ns for each key, against 15 ns. With a file of 235,976 words, it takes 4.2 ns, against 2.0 ns.
+- If you load keys that are already in order, the `Load` method of `tidwall/btree` takes 25 ns for each key, against 91 ns with `Set` of `buzztree`.
+- If random inserts or writes after a clone dominate, [`statedb/part`](https://github.com/cilium/statedb) is faster. The first insert after a `Clone` of 1 million keys takes 2.2 µs, against 1.8 µs for `tidwall/btree` and 0.74 µs for `statedb/part`.
 
 ## What it can do
 
@@ -81,7 +83,7 @@ Run `go doc -all github.com/freshdresch/go-data-structures/buzztree` for every m
 
 ## What to know
 
-- The map returns keys without copying them. A returned key can keep up to 20 KiB of key storage alive, and a key of more than 256 bytes keeps only itself alive. If you keep a few keys for a long time, copy them with `strings.Clone`.
+- The map returns keys without copying them. A returned key can keep up to 20 KiB of key storage alive, and a key of more than 256 bytes keeps only itself alive. If you keep a few keys for a long time, copy them with `strings.Clone`. For keys of a named string type `K`, write `K(strings.Clone(string(key)))`.
 - Values are stored in the nodes, so inserts move them, and the first write to a node after `Clone` copies all of its values. Store pointers to large values.
 - The rules for concurrent use are those of a Go map. Concurrent reads are safe, and a write needs exclusive access. `Clone` counts as a write. After it returns, different goroutines can use the two maps, including to write. `Clone` copies values by assignment, so anything a value points to stays shared.
 - Do not copy a `Map` after first use. Use `Clone`. `go vet` reports copies.
@@ -92,7 +94,7 @@ All entries are in the leaves of a B+ tree, which hold up to 64 entries each. In
 
 ## Measurements
 
-These figures are for maps of 1 million "tenant" keys such as `tenant-0001/collection/orders/id/3f9a...`, about 50 bytes long, with `int` values. They were measured on an Apple M3 Pro with Go 1.27.5 and are medians of 6 rounds (3 rounds for memory and garbage collection). Lower is better, and differences under about 10% are ties. linux/amd64 has not been measured.
+These figures are for maps of 1 million "tenant" keys such as `tenant-0001/collection/orders/id/3f9a...`, about 50 bytes long, with `int` values. These keys start alike, which suits `buzztree`. [When to use it](#when-to-use-it) has figures for other keys. The figures were measured on an Apple M3 Pro with Go 1.27.5 and are medians of 6 rounds (3 rounds for memory and garbage collection). Lower is better, and differences under about 10% are ties. linux/amd64 has not been measured.
 
 | Operation | `buzztree` | `tidwall/btree` v1.8.2 | `statedb/part` v0.9.5 | `x/exp/collection/sorted` b60be12c2001 | Go map |
 |---|---|---|---|---|---|

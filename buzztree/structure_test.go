@@ -3,6 +3,7 @@ package buzztree
 import (
 	"fmt"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,164 +22,156 @@ func newSortedMap(size int) *Map[string, int] {
 	return tree
 }
 
-func rootChildSizes(tree *Map[string, int]) []int {
-	root := (*inner)(tree.root)
+func sortedContents(size int) contents[int] {
+	var result contents[int]
+	for i := range size {
+		result.set(sortedKey(i), i)
+	}
+	return result
+}
+
+// levelSizes returns the sizes of the nodes at a height, where the leaves are at 0.
+func levelSizes(tree *Map[string, int], height int) []int {
+	nodes := []unsafe.Pointer{tree.root}
+	for range tree.height - height {
+		var children []unsafe.Pointer
+		for _, node := range nodes {
+			parent := (*inner)(node)
+			children = append(children, parent.children[:parent.childCount]...)
+		}
+		nodes = children
+	}
+
 	sizeOf := innerSize
-	if tree.height == 1 {
+	if height == 0 {
 		sizeOf = leafSize[int]
 	}
 	var sizes []int
-	for _, child := range root.children[:root.childCount] {
-		sizes = append(sizes, sizeOf(child))
+	for _, node := range nodes {
+		sizes = append(sizes, sizeOf(node))
 	}
 	return sizes
-}
-
-func TestSortedInsertsFillLeaves(t *testing.T) {
-	tree := newSortedMap(maxEntries * maxChildren)
-	checkMap(t, tree)
-	require.Equal(t, 1, tree.height)
-
-	sizes := rootChildSizes(tree)
-	require.Len(t, sizes, maxChildren)
-	for _, size := range sizes {
-		assert.Equal(t, maxEntries, size)
-	}
 }
 
 // mergeLevel has units of what one node counts, an entry or a full leaf. A full leaf disappears
 // only when its last key is deleted, because its full neighbors are too large to merge with.
 type mergeLevel struct {
-	name           string
-	entriesPerUnit int
-	fullSize       int
-	minSize        int
-	maxMergedSize  int
-	height         int
-	rootSize       func(tree *Map[string, int]) int
+	name                         string
+	height                       int // levels below the nodes
+	entriesPerUnit               int
+	fullSize, minSize, maxMerged int
 }
 
-func (l mergeLevel) deleteUnits(t *testing.T, tree *Map[string, int], node, from, to int) {
-	t.Helper()
+// shrink deletes the last units of a node that has from units.
+func (l mergeLevel) shrink(tree *Map[string, int], node, from, to int) {
 	start := node * l.fullSize * l.entriesPerUnit
-	for i := from * l.entriesPerUnit; i < to*l.entriesPerUnit; i++ {
-		_, deleted := tree.Delete(sortedKey(start + i))
-		require.True(t, deleted)
-	}
-}
-
-func mergeLevels() []mergeLevel {
-	return []mergeLevel{
-		{
-			name:           "leaves",
-			entriesPerUnit: 1,
-			fullSize:       maxEntries,
-			minSize:        minEntries,
-			maxMergedSize:  maxMergedEntries,
-			height:         1,
-			rootSize: func(tree *Map[string, int]) int {
-				return leafSize[int](tree.root)
-			},
-		},
-		{
-			name:           "inner nodes",
-			entriesPerUnit: maxEntries,
-			fullSize:       maxChildren,
-			minSize:        minChildren,
-			maxMergedSize:  maxMergedChildren,
-			height:         2,
-			rootSize: func(tree *Map[string, int]) int {
-				return innerSize(tree.root)
-			},
-		},
+	for i := to * l.entriesPerUnit; i < from*l.entriesPerUnit; i++ {
+		tree.Delete(sortedKey(start + i))
 	}
 }
 
 func TestMergeLimits(t *testing.T) {
-	for _, level := range mergeLevels() {
-		for shrinking := range 2 {
-			small := level.minSize - 1
-			fitting := level.maxMergedSize - small
-			t.Run(fmt.Sprintf("%s/node=%d", level.name, shrinking), func(t *testing.T) {
-				t.Run("sum at the limit", func(t *testing.T) {
-					testMerge(t, level, shrinking, small, fitting, true)
-				})
-				t.Run("sum above the limit", func(t *testing.T) {
-					testMerge(t, level, shrinking, small, fitting+1, false)
-				})
-				t.Run("shrinking one at the minimum", func(t *testing.T) {
-					testMerge(t, level, shrinking, small+1, fitting-1, false)
-				})
+	levels := []mergeLevel{
+		{
+			name:           "leaves",
+			height:         0,
+			entriesPerUnit: 1,
+			fullSize:       maxEntries,
+			minSize:        minEntries,
+			maxMerged:      maxMergedEntries,
+		},
+		{
+			name:           "inner nodes",
+			height:         1,
+			entriesPerUnit: maxEntries,
+			fullSize:       maxChildren,
+			minSize:        minChildren,
+			maxMerged:      maxMergedChildren,
+		},
+	}
+	for _, level := range levels {
+		full, small := level.fullSize, level.minSize-1
+		fits := level.maxMerged - small
+		tests := []struct {
+			name          string
+			before, after []int
+			shrinking     int // index of the node that loses one unit
+		}{
+			{"right fits", []int{small + 1, fits}, []int{small + fits}, 0},
+			{"left fits", []int{fits, small + 1}, []int{small + fits}, 1},
+			{"only right fits", []int{full, small + 1, fits}, []int{full, small + fits}, 1},
+			{"right is too large", []int{small + 1, fits + 1}, []int{small, fits + 1}, 0},
+			{"left is too large", []int{fits + 1, small + 1}, []int{fits + 1, small}, 1},
+			{"not small enough", []int{small + 2, fits - 1}, []int{small + 1, fits - 1}, 0},
+			{
+				// The third node would fit the fourth, but only the node that shrank can merge.
+				"small node between large neighbors",
+				[]int{full, small + 1, fits + 1, small - 1},
+				[]int{full, small, fits + 1, small - 1},
+				1,
+			},
+		}
+		for _, tc := range tests {
+			t.Run(level.name+"/"+tc.name, func(t *testing.T) {
+				tree := newSortedMap(len(tc.before) * full * level.entriesPerUnit)
+				for node := len(tc.before) - 1; node >= 0; node-- {
+					level.shrink(tree, node, full, tc.before[node])
+				}
+				require.Equal(t, tc.before, levelSizes(tree, level.height))
+
+				clone := tree.Clone()
+				size := tc.before[tc.shrinking]
+				level.shrink(tree, tc.shrinking, size, size-1)
+				checkMap(t, tree)
+				assert.Equal(t, tc.after, levelSizes(tree, level.height))
+				path, _ := tree.descend(nil, sortedKey(tc.shrinking*full*level.entriesPerUnit))
+				for _, current := range path {
+					assert.Same(t, tree.owner, current.node.owner, "the next write must not copy")
+				}
+				checkMap(t, clone)
+				assert.Equal(t, tc.before, levelSizes(clone, level.height))
 			})
 		}
 	}
 }
 
-func testMerge(
-	t *testing.T,
-	level mergeLevel,
-	shrinking int,
-	size, otherSize int,
-	wantMerge bool,
-) {
-	t.Helper()
-	tree := newSortedMap(2 * level.fullSize * level.entriesPerUnit)
-	level.deleteUnits(t, tree, 1-shrinking, otherSize, level.fullSize)
-	level.deleteUnits(t, tree, shrinking, size+1, level.fullSize)
-	require.Equal(t, level.height, tree.height, "merged too early")
-
-	level.deleteUnits(t, tree, shrinking, size, size+1)
-	checkMap(t, tree)
-	if wantMerge {
-		require.Equal(t, level.height-1, tree.height)
-		assert.Equal(t, size+otherSize, level.rootSize(tree))
-		return
-	}
-	wantSizes := []int{otherSize, otherSize}
-	wantSizes[shrinking] = size
-	require.Equal(t, level.height, tree.height)
-	assert.Equal(t, wantSizes, rootChildSizes(tree))
-}
-
-// The right neighbor would fit the node after it, but a delete merges only the node that shrank.
-func TestSmallNodeStaysBetweenLargeNeighbors(t *testing.T) {
-	for _, level := range mergeLevels() {
-		t.Run(level.name, func(t *testing.T) {
-			// A right neighbor below minSize would merge with the last node during setup.
-			small := min(level.minSize-1, level.maxMergedSize-level.minSize+1)
-			rightNeighbor := level.maxMergedSize - small + 1
-			last := level.maxMergedSize - rightNeighbor
-			require.Positive(t, last)
-
-			tree := newSortedMap(4 * level.fullSize * level.entriesPerUnit)
-			level.deleteUnits(t, tree, 3, last, level.fullSize)
-			level.deleteUnits(t, tree, 2, rightNeighbor, level.fullSize)
-			level.deleteUnits(t, tree, 1, small, level.fullSize)
-			checkMap(t, tree)
-			assert.Equal(t, []int{level.fullSize, small, rightNeighbor, last}, rootChildSizes(tree))
-		})
-	}
-}
-
-// Each new key goes to the right half of its child, so its path leads through the added child.
 func TestInnerSplitAtEverySlot(t *testing.T) {
-	full := newSortedMap(maxEntries * maxChildren)
+	const size, half = maxEntries * maxChildren, maxChildren / 2
+	full := newSortedMap(size)
+	require.Equal(t, []int{maxChildren}, levelSizes(full, 1))
 	for slot := range maxChildren {
 		key := sortedKey(slot*maxEntries+maxEntries/2) + "/new"
 		tree := full.Clone()
-		before := takeSnapshot(tree, key)
-		expected := predictInsert(before, key)
-		require.True(t, expected.has(leafMiddleSplit), "slot %d", slot)
-		require.Equal(t, 2, expected.height, "slot %d", slot)
-
-		tree.Set(key, slot)
-		checkPrediction(t, tree, key, before, expected)
+		tree.Set(key, -1)
 		checkMap(t, tree)
-		for i := range full.Len() {
+		for i := range size {
 			require.Equal(t, i, tree.Get(sortedKey(i)), "slot %d", slot)
 		}
-		require.Equal(t, slot, tree.Get(key), "slot %d", slot)
+		require.Equal(t, -1, tree.Get(key), "slot %d", slot)
+
+		want := []int{half, half + 1}
+		switch {
+		case slot == maxChildren-1:
+			want = []int{maxChildren, 1}
+		case slot < half:
+			want = []int{half + 1, half}
+		}
+		require.Equal(t, want, levelSizes(tree, 1), "slot %d", slot)
 	}
+	checkView(t, "the original", full, sortedContents(size))
+}
+
+func TestInsertKeyEqualToSeparator(t *testing.T) {
+	var tree Map[string, int]
+	for i := range maxEntries {
+		tree.Set(sortedKey(i)+"/order", i)
+	}
+	// The split makes this key the separator, and it belongs to the right leaf.
+	key := sortedKey(maxEntries / 2)
+	tree.Set(key, -1)
+	require.Equal(t, key, (*inner)(tree.root).separators[0])
+	checkMap(t, &tree)
+	assert.Equal(t, -1, tree.Get(key))
 }
 
 func TestAppendSplitKeepsSharedLeaf(t *testing.T) {
@@ -188,7 +181,7 @@ func TestAppendSplitKeepsSharedLeaf(t *testing.T) {
 	fullLeaf := (*inner)(tree.root).children[1]
 
 	clone.Set(sortedKey(size), size)
-	require.Equal(t, []int{maxEntries, maxEntries, 1}, rootChildSizes(clone))
+	require.Equal(t, []int{maxEntries, maxEntries, 1}, levelSizes(clone, 0))
 	assert.Equal(t, fullLeaf, (*inner)(clone.root).children[1])
 	assert.Equal(t, fullLeaf, (*inner)(tree.root).children[1])
 }

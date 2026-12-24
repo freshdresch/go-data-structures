@@ -234,6 +234,7 @@ func (m *Map[K, V]) dropSingleChildRoots() {
 	}
 }
 
+// mergeChild reports whether it merged the child at index with a neighbor.
 func (m *Map[K, V]) mergeChild(parent *inner, index int, isLeaf bool) bool {
 	sizeOf, minSize, maxMergedSize := innerSize, minChildren, maxMergedChildren
 	if isLeaf {

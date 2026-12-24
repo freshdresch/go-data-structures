@@ -14,7 +14,7 @@
 // The map returns keys without copying them. A returned key stays valid after any later change to
 // the map, but it can keep the key storage of a whole node alive, up to 20 KiB. A key of more than
 // 256 bytes keeps only itself alive. If you keep a few keys for a long time, copy them with
-// [strings.Clone].
+// [strings.Clone]. For keys of a named string type K, write K(strings.Clone(string(key))).
 package buzztree
 
 import (
@@ -23,10 +23,14 @@ import (
 )
 
 // Map is an ordered map with string keys. The zero value is an empty map that is ready to use.
-// A Map must not be copied after first use. Use Clone instead.
+// A Map must not be copied after first use. Use [Map.Clone] instead.
 //
 // The rules for concurrent use are those of a Go map. Concurrent reads are safe, and a write needs
-// exclusive access. Clone counts as a write.
+// exclusive access. [Map.Clone] counts as a write.
+//
+// The map returns keys without copying them. A returned key can keep the key storage of a whole
+// node alive, up to 20 KiB. A key of more than 256 bytes keeps only itself alive. To keep a key for
+// a long time, copy it with K(strings.Clone(string(key))).
 //
 // Every method panics if it is called on a nil *Map.
 type Map[K ~string, V any] struct {
@@ -169,7 +173,7 @@ func (m *Map[K, V]) Clone() *Map[K, V] {
 
 // Min returns the entry with the smallest key. It reports false if the map is empty.
 //
-// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
+// The key can keep more memory alive than its own, as described for [Map].
 func (m *Map[K, V]) Min() (K, V, bool) {
 	if m.root == nil {
 		var key K
@@ -187,7 +191,7 @@ func (m *Map[K, V]) Min() (K, V, bool) {
 
 // Max returns the entry with the largest key. It reports false if the map is empty.
 //
-// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
+// The key can keep more memory alive than its own, as described for [Map].
 func (m *Map[K, V]) Max() (K, V, bool) {
 	if m.root == nil {
 		var key K
@@ -206,9 +210,9 @@ func (m *Map[K, V]) Max() (K, V, bool) {
 }
 
 // Nth returns the entry at position i in key order, counted from 0. It panics if i is negative or
-// not less than Len.
+// not less than [Map.Len].
 //
-// The key can keep up to 20 KiB of its node alive. To keep it for long, copy it with strings.Clone.
+// The key can keep more memory alive than its own, as described for [Map].
 func (m *Map[K, V]) Nth(i int) (K, V) {
 	if i < 0 || i >= m.length {
 		panic(outOfRange(i, m.length))

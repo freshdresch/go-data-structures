@@ -1,7 +1,7 @@
 # Go data structures
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, concurrent ring
-queues, map-backed sets, and functions that complement the standard `maps` and `slices` packages.
+queues, map-backed sets, a map from ranges to values, and functions that complement the standard `maps` and `slices` packages.
 Import the packages you need. There is no Go package at the module root.
 
 ## Packages
@@ -9,6 +9,7 @@ Import the packages you need. There is no Go package at the module root.
 | Package | Use it for |
 |---|---|
 | [`buffer`](buffer/README.md) | Reuse fixed-capacity storage and consume elements from either end. |
+| [`intervalmap`](intervalmap/README.md) | Find the ranges that contain a key or overlap another range. |
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
@@ -29,8 +30,8 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or `xslices` for
-another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
+Replace `set` with `buffer`, `intervalmap`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or
+`xslices` for another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -131,6 +132,12 @@ remain in the backing array.
 
 `Slice`, `Bytes`, and slices returned by `Grow` share the buffer's storage. Follow their documented
 lifetimes and aliasing restrictions. After `Put`, stop using both the buffer and any slices into it.
+
+## Interval map
+
+[`intervalmap`](intervalmap/README.md) maps ranges of keys to values, and the ranges can overlap. `Containing` loops over the ranges that contain a key, and `Overlapping` over those that overlap another range, both in order and without allocating. Ranges include their low end and not their high end.
+
+Keys are integers, floats, or strings. For IP addresses, [`gaissmai/interval`](https://github.com/gaissmai/interval) is a better fit.
 
 ## Ring buffers
 
@@ -238,11 +245,13 @@ golangci-lint run
 (cd benchmark && go test ./... && go test -race ./... && golangci-lint run)
 ```
 
+The `intervalmap` benchmarks are a third module, `benchmark/intervalmap`, which needs Go 1.27.
+
 Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.bazel](MODULE.bazel)
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
+bazelisk test //buffer/... //intervalmap/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

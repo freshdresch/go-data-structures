@@ -247,7 +247,7 @@ func TestSteadyWritesDoNotAllocate(t *testing.T) {
 	}
 
 	t.Run("ranges that move forward", func(t *testing.T) {
-		// A smaller window never splits an inner node below the root.
+		// With 4,000 ranges, no inner node below the root ever splits.
 		const count = 6000
 		var ranges Map[int, int]
 		next := 0

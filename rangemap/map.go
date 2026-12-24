@@ -177,12 +177,12 @@ func (m *Map[K, V]) replace(way *path[K, V], start, stop int, low, high K, value
 // repair splits and combines nodes on the way from a changed leaf to the root, and stores the ends
 // of their children again. fillLeft makes a leaf that splits leave its left half full.
 func (m *Map[K, V]) repair(way *path[K, V], countBefore int, fillLeft bool) {
-	// The last leaf can be small without a loss. A small inner node always lost a child just now.
+	// A new last leaf is small but lost nothing, and then no inner node is small either.
 	canCombine := way.leaf.count() < countBefore
 	for level := way.depth - 1; level >= 0; level-- {
 		current := way.steps[level]
 		current.parent.repairChild(current.index, canCombine, fillLeft)
-		canCombine, fillLeft = true, false
+		fillLeft = false
 	}
 
 	if m.root.count() > maxEntries {

@@ -44,13 +44,17 @@
 //
 // # Data that arrives in pieces
 //
-// For reassembly, a program that deletes the keys that it delivered must first raise the low bound
-// of new data to the first key that it has not delivered. Otherwise [Map.Gaps] returns delivered
-// keys again when they arrive late. For received numbers without data, nothing needs to be deleted,
-// because everything before the first hole is one range.
+// For reassembly, collect the [Map.Gaps] between the bounds of new data, and set only those. A
+// program that deletes the keys that it delivered must first drop new data that ends at or before
+// the first key that it has not delivered, and raise the low bound of other data to that key.
+// Otherwise Gaps returns delivered keys again when they arrive late.
 //
-// If bounds come from another computer, it can create a range for every second key, so check
-// [Map.Len] and limit it.
+// For received numbers without data, nothing needs to be deleted, because everything before the
+// first hole is one range.
+//
+// Check bounds that come from another computer first. Set panics if low is greater than high, which
+// also happens when an offset plus a length wraps. A peer can also create a range for every second
+// key, so check [Map.Len] and limit it.
 //
 // # Memory of string keys
 //

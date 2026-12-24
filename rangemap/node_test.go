@@ -40,38 +40,38 @@ func requireUnusedZero[E comparable](t *testing.T, used []E) {
 
 func requireNode[K cmp.Ordered, V comparable](
 	t *testing.T,
-	n *node[K, V],
+	current *node[K, V],
 	isRoot, isLast bool,
 ) tree[K, V] {
 	t.Helper()
-	require.LessOrEqual(t, n.count(), maxEntries)
-	requireUnusedZero(t, n.ranges)
-	requireUnusedZero(t, n.children)
-	requireUnusedZero(t, n.ends)
-	if n.isLeaf() {
+	require.LessOrEqual(t, current.count(), maxEntries)
+	requireUnusedZero(t, current.ranges)
+	requireUnusedZero(t, current.children)
+	requireUnusedZero(t, current.ends)
+	if current.isLeaf() {
 		if !isRoot {
 			smallest := minEntries
 			if isLast {
 				smallest = 1
 			}
-			require.GreaterOrEqual(t, len(n.ranges), smallest)
-			require.Equal(t, nodeCapacity, cap(n.ranges))
+			require.GreaterOrEqual(t, len(current.ranges), smallest)
+			require.Equal(t, nodeCapacity, cap(current.ranges))
 		}
-		return tree[K, V]{entries: n.ranges, leaves: 1}
+		return tree[K, V]{entries: current.ranges, leaves: 1}
 	}
 
 	smallest := minEntries
 	if isRoot {
 		smallest = 2
 	}
-	require.GreaterOrEqual(t, len(n.children), smallest)
-	require.Len(t, n.ends, len(n.children))
-	require.Empty(t, n.ranges)
-	require.Equal(t, nodeCapacity, cap(n.children))
-	require.Equal(t, nodeCapacity, cap(n.ends))
+	require.GreaterOrEqual(t, len(current.children), smallest)
+	require.Len(t, current.ends, len(current.children))
+	require.Empty(t, current.ranges)
+	require.Equal(t, nodeCapacity, cap(current.children))
+	require.Equal(t, nodeCapacity, cap(current.ends))
 	var all tree[K, V]
-	for i, child := range n.children {
-		below := requireNode(t, child, false, isLast && i == len(n.children)-1)
+	for i, child := range current.children {
+		below := requireNode(t, child, false, isLast && i == len(current.children)-1)
 		if i > 0 {
 			require.Equal(t, all.height, below.height+1, "leaves at different depths")
 		}
@@ -79,7 +79,8 @@ func requireNode[K cmp.Ordered, V comparable](
 		all.leaves += below.leaves
 		all.entries = append(all.entries, below.entries...)
 		end := below.entries[len(below.entries)-1].high
-		require.True(t, sameKey(end, n.ends[i]), "stored end %v, not that of %v", n.ends[i], end)
+		stored := current.ends[i]
+		require.True(t, sameKey(end, stored), "stored end %v, not that of %v", stored, end)
 	}
 	return all
 }
@@ -131,6 +132,36 @@ func TestAscendingRangesFillLeaves(t *testing.T) {
 	}
 }
 
+// An end that is stored only near the leaf shows with at least three levels of inner nodes.
+func TestChangesBelowThreeInnerLevels(t *testing.T) {
+	t.Parallel()
+	const count = 300_000
+	var ranges Map[int, int]
+	for i := range count {
+		ranges.Set(4*i, 4*i+2, i)
+	}
+	require.GreaterOrEqual(t, requireStructure(t, &ranges).height, 3)
+
+	requireFind := func(key, low, high, value int) {
+		t.Helper()
+		span, got, found := ranges.Find(key)
+		require.True(t, found, "key %d", key)
+		require.Equal(t, Range[int]{Low: low, High: high}, span)
+		require.Equal(t, value, got)
+	}
+	for _, position := range []int{count - 1, 0, count / 2} {
+		low := 4 * position
+		ranges.Set(low, low+3, -1)
+		requireFind(low+2, low, low+3, -1)
+		ranges.Set(low+3, low+4, -2)
+		requireFind(low+3, low+3, low+4, -2)
+		ranges.Delete(low, low+4)
+		_, _, found := ranges.Find(low)
+		require.False(t, found, "key %d", low)
+	}
+	requireStructure(t, &ranges)
+}
+
 func requireRootGrowsAndStays[V comparable](t *testing.T, valueOf func(int) V) {
 	t.Helper()
 	var ranges Map[int, V]
@@ -152,6 +183,7 @@ func requireRootGrowsAndStays[V comparable](t *testing.T, valueOf func(int) V) {
 }
 
 func TestRootLeafGrowsAndStays(t *testing.T) {
+	assert.Equal(t, uintptr(16), unsafe.Sizeof(entry[int64, struct{}]{}))
 	requireRootGrowsAndStays(t, func(int) struct{} { return struct{}{} })
 	requireRootGrowsAndStays(t, func(i int) byte { return byte(i) })
 	requireRootGrowsAndStays(t, func(i int) [5]int { return [5]int{4: i} })

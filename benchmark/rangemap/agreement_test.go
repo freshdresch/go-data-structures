@@ -30,8 +30,17 @@ func TestAdaptersAgree(t *testing.T) {
 	}
 }
 
+func TestWindowsSpanAboutTenRanges(t *testing.T) {
+	const size = 1000
+	lows, width := randomWindows(size)
+	ranges := steadyMap(ownImplementation, size, manyValues)
+	visited := averageVisited(ranges, lows, width)
+	assert.GreaterOrEqual(t, visited, 9.0)
+	assert.LessOrEqual(t, visited, 13.0)
+}
+
 // checkAgainstArray compares a map with an array that holds the value of every key, or 0. Narrow
-// writes, deletes and a few wide ones change both.
+// writes, deletes, and a few wide ones change both.
 func checkAgainstArray(
 	t *testing.T,
 	ranges rangeMap,

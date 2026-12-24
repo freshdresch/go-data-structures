@@ -24,13 +24,13 @@ func (m *Map[K, V]) requireUnchanged(changes uint64) {
 	}
 }
 
-func (l *loop[K, V]) all(n *node[K, V]) bool {
-	for i := range n.ranges {
-		if !l.visit(&n.ranges[i]) {
+func (l *loop[K, V]) all(current *node[K, V]) bool {
+	for i := range current.ranges {
+		if !l.visit(&current.ranges[i]) {
 			return false
 		}
 	}
-	for _, child := range n.children {
+	for _, child := range current.children {
 		if !l.all(child) {
 			return false
 		}
@@ -38,35 +38,35 @@ func (l *loop[K, V]) all(n *node[K, V]) bool {
 	return true
 }
 
-func (l *loop[K, V]) backward(n *node[K, V]) bool {
-	for i := len(n.ranges) - 1; i >= 0; i-- {
-		if !l.visit(&n.ranges[i]) {
+func (l *loop[K, V]) backward(current *node[K, V]) bool {
+	for i := len(current.ranges) - 1; i >= 0; i-- {
+		if !l.visit(&current.ranges[i]) {
 			return false
 		}
 	}
-	for i := len(n.children) - 1; i >= 0; i-- {
-		if !l.backward(n.children[i]) {
+	for i := len(current.children) - 1; i >= 0; i-- {
+		if !l.backward(current.children[i]) {
 			return false
 		}
 	}
 	return true
 }
 
-func (l *loop[K, V]) overlapping(n *node[K, V], low, high K) bool {
-	if n.isLeaf() {
-		for i := searchRanges(n.ranges, low, endsAfter); i < len(n.ranges); i++ {
-			if n.ranges[i].low >= high {
+func (l *loop[K, V]) overlapping(current *node[K, V], low, high K) bool {
+	if current.isLeaf() {
+		for i := searchRanges(current.ranges, low, endsAfter); i < len(current.ranges); i++ {
+			if current.ranges[i].low >= high {
 				return false
 			}
-			if !l.visit(&n.ranges[i]) {
+			if !l.visit(&current.ranges[i]) {
 				return false
 			}
 		}
 		return true
 	}
 
-	for i := searchEnds(n.ends, low, endsAfter); i < len(n.children); i++ {
-		if !l.overlapping(n.children[i], low, high) {
+	for i := searchEnds(current.ends, low, endsAfter); i < len(current.children); i++ {
+		if !l.overlapping(current.children[i], low, high) {
 			return false
 		}
 	}

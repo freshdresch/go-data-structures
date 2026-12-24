@@ -93,6 +93,15 @@ func TestLastOfEqualValuesStays(t *testing.T) {
 	span, value, _ = ranges.Find(-1)
 	assert.Equal(t, rangemap.Range[float64]{Low: -1, High: 1}, span)
 	assert.False(t, math.Signbit(value))
+
+	for i := 10; i < 400; i++ {
+		ranges.Set(float64(i), float64(i+1), float64(i))
+	}
+	ranges.Set(400, 401, negativeZero)
+	ranges.Set(10, 400, 0)
+	span, value, _ = ranges.Find(10)
+	assert.Equal(t, rangemap.Range[float64]{Low: 10, High: 401}, span)
+	assert.False(t, math.Signbit(value))
 }
 
 func TestNaNValuesStayApart(t *testing.T) {
@@ -170,6 +179,7 @@ func TestLoopPanicsAfterChange(t *testing.T) {
 		"delete nothing":          func(ranges *rangemap.Map[int, int]) { ranges.Delete(300, 400) },
 		"delete an empty range":   func(ranges *rangemap.Map[int, int]) { ranges.Delete(5, 5) },
 		"delete in an inner loop": deleteInLoop,
+		"set that panics":         setReversed,
 	}
 	for changeName, change := range changes {
 		for name := range loops(touching(0)) {
@@ -200,6 +210,11 @@ func deleteInLoop(ranges *rangemap.Map[int, int]) {
 		ranges.Delete(span.Low, span.High)
 		break
 	}
+}
+
+func setReversed(ranges *rangemap.Map[int, int]) {
+	defer func() { _ = recover() }()
+	ranges.Set(60, 50, 1)
 }
 
 func TestLoopPanicsAfterChangeInLastPass(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"github.com/freshdresch/go-data-structures/rangemap"
 )
 
-// segmentSet is what arriving segments need: ranges to set, to delete and to count.
+// segmentSet is what arriving segments need: ranges to set, to delete, and to count.
 type segmentSet interface {
 	Set(low, high, value int64)
 	Delete(low, high int64)
@@ -104,10 +104,12 @@ func noValue(int64) int64 {
 }
 
 func (m *regionMap) Find(key int64) int64 {
-	for _, value := range m.tree.Enumerate(regiontree.GE(key), regiontree.LT(key+1)) {
-		return value
-	}
-	return 0
+	var value int64
+	m.tree.Any(regiontree.GE(key), regiontree.LT(key+1), func(found int64) bool {
+		value = found
+		return true
+	})
+	return value
 }
 
 func (m *regionMap) Overlapping(low, high int64) (count int, sum int64) {
@@ -288,16 +290,13 @@ func (s *scanSet) deleteBelow(bound int64) {
 		gone++
 	}
 	s.spans = slices.Delete(s.spans, 0, gone)
-	if len(s.spans) > 0 {
-		s.spans[0].low = max(s.spans[0].low, bound)
-	}
 }
 
 func (s *scanSet) Set(low, high, _ int64) {
 	s.add(low, high)
 }
 
-// Delete only trims at the front, which is all that arriving segments need.
+// Delete only removes whole ranges at the front, which is all that arriving segments need.
 func (s *scanSet) Delete(_, high int64) {
 	s.deleteBelow(high)
 }

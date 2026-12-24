@@ -175,3 +175,14 @@ func randomKeys(size int) []int64 {
 	}
 	return keys
 }
+
+// randomWindows returns the starts and the width of windows that are inside the key space.
+func randomWindows(size int) (lows []int64, width int64) {
+	width = windowRanges * (keySpace / int64(size))
+	random := rand.New(rand.NewPCG(querySeed, uint64(size)))
+	lows = make([]int64, bufferSize)
+	for i := range lows {
+		lows[i] = random.Int64N(keySpace - width + 1)
+	}
+	return lows, width
+}

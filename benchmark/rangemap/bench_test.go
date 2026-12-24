@@ -10,12 +10,17 @@ const (
 	manyValues = 1000
 	fewValues  = 2
 
-	// largeSize is the size from which only one map is kept, so that the memory of other
-	// implementations does not change what the garbage collector costs the one that is timed.
+	// largeSize is the size from which a map is dropped when another one is asked for, so that its
+	// memory does not change what the garbage collector costs the one that is timed.
 	largeSize = 1_000_000
 
 	// windowRanges is how many ranges of average width a window of BenchmarkOverlapping spans.
 	windowRanges = 10
+
+	// Up to sampledSize, the number of ranges of a map moves so much that BenchmarkOverwrite
+	// samples it every sampleInterval writes.
+	sampledSize    = 1000
+	sampleInterval = 4096
 
 	smallMaps = 10_000
 )
@@ -55,14 +60,27 @@ func benchmarkOverwrite(
 	writes := make([]entry, bufferSize)
 	kept.writes.fill(writes)
 	next := 0
+	interval := bufferSize
+	if size <= sampledSize {
+		interval = sampleInterval
+	}
+	stop := interval
+	var lengths, samples int
 	runtime.GC()
 	b.ReportAllocs()
 
 	for b.Loop() {
-		if next == len(writes) {
+		if next == stop {
 			b.StopTimer()
-			kept.writes.fill(writes)
-			next = 0
+			if size <= sampledSize {
+				lengths += kept.ranges.Len()
+				samples++
+			}
+			if next == len(writes) {
+				kept.writes.fill(writes)
+				next = 0
+			}
+			stop = next + interval
 			b.StartTimer()
 		}
 		write := &writes[next]
@@ -70,13 +88,17 @@ func benchmarkOverwrite(
 		kept.ranges.Set(write.low, write.high, write.value)
 	}
 
-	b.ReportMetric(float64(kept.ranges.Len()), "ranges")
+	lengths += kept.ranges.Len()
+	samples++
+	b.ReportMetric(float64(lengths)/float64(samples), "ranges")
 }
 
 // BenchmarkFind times one lookup of a random key.
 func BenchmarkFind(b *testing.B) {
-	benchmarkReads(b, func(b *testing.B, ranges rangeMap, keys []int64, _ int) {
+	benchmarkReads(b, sizes, func(b *testing.B, ranges rangeMap, size int) {
+		keys := randomKeys(size)
 		next := 0
+		runtime.GC()
 		for b.Loop() {
 			ranges.Find(keys[next&bufferMask])
 			next++
@@ -86,35 +108,47 @@ func BenchmarkFind(b *testing.B) {
 
 // BenchmarkOverlapping times one loop over the ranges that share a key with a random window.
 func BenchmarkOverlapping(b *testing.B) {
-	benchmarkReads(b, func(b *testing.B, ranges rangeMap, keys []int64, size int) {
-		width := min(windowRanges*(keySpace/int64(size)), keySpace)
-		// The keys are scaled so that every window is inside the key space.
-		lows := make([]int64, len(keys))
-		for i, key := range keys {
-			lows[i] = key % (keySpace - width + 1)
-		}
+	// With the smallest size, a window would cover every key.
+	benchmarkReads(b, sizes[1:], func(b *testing.B, ranges rangeMap, size int) {
+		lows, width := randomWindows(size)
+		visited := averageVisited(ranges, lows, width)
 		next := 0
+		runtime.GC()
 		for b.Loop() {
 			low := lows[next&bufferMask]
 			ranges.Overlapping(low, low+width)
 			next++
 		}
+		b.ReportMetric(visited, "visited")
 	})
+}
+
+// averageVisited returns how many ranges a loop over one of the windows visits on average.
+func averageVisited(
+	ranges rangeMap,
+	lows []int64,
+	width int64,
+) float64 {
+	total := 0
+	for _, low := range lows {
+		count, _ := ranges.Overlapping(low, low+width)
+		total += count
+	}
+	return float64(total) / float64(len(lows))
 }
 
 func benchmarkReads(
 	b *testing.B,
-	measure func(b *testing.B, ranges rangeMap, keys []int64, size int),
+	sizes []int,
+	measure func(b *testing.B, ranges rangeMap, size int),
 ) {
 	for _, size := range sizes {
 		for _, impl := range implementations {
 			name := fmt.Sprintf("n=%d/values=%d/impl=%s", size, manyValues, impl.name)
 			b.Run(name, func(b *testing.B) {
 				kept := keptMapFor("read/"+name, impl, size, manyValues)
-				keys := randomKeys(size)
-				runtime.GC()
 				b.ReportAllocs()
-				measure(b, kept.ranges, keys, size)
+				measure(b, kept.ranges, size)
 				b.ReportMetric(float64(kept.ranges.Len()), "ranges")
 			})
 		}
@@ -139,11 +173,13 @@ func keptMapFor(
 	size int,
 	values int64,
 ) *keptMap {
+	if name != largeMapName {
+		dropLargeMap()
+	}
 	if kept, ok := keptMaps[name]; ok {
 		return kept
 	}
 	if size >= largeSize {
-		dropLargeMap()
 		largeMapName = name
 	}
 
@@ -160,7 +196,8 @@ func dropLargeMap() {
 	largeMapName = ""
 }
 
-// BenchmarkSegments times one arriving segment and the delete that it allows.
+// BenchmarkSegments times one arriving segment and the delete that it allows, which removes only
+// whole ranges.
 func BenchmarkSegments(b *testing.B) {
 	loads := []struct {
 		loss float64
@@ -239,7 +276,7 @@ func benchmarkSegments(
 
 // BenchmarkSetOverAll times one Set that covers a large map. Run it with -benchtime=3x.
 func BenchmarkSetOverAll(b *testing.B) {
-	for _, impl := range []implementation{ownImplementation, regionImplementation} {
+	for _, impl := range implementations {
 		name := fmt.Sprintf("n=%d/values=%d/impl=%s", largeSize, manyValues, impl.name)
 		b.Run(name, func(b *testing.B) {
 			dropLargeMap()
@@ -290,13 +327,15 @@ func benchmarkLargeMemory(b *testing.B) {
 			name := fmt.Sprintf("n=%d/order=%s/impl=%s", largeSize, order.name, impl.name)
 			b.Run(name, func(b *testing.B) {
 				dropLargeMap()
-				b.ReportAllocs()
 				var held float64
 				var count int
 				for b.Loop() {
+					b.StopTimer()
 					// The source of the random writes starts anew for every map.
 					fill := order.prepare()
 					before := liveHeap()
+					b.StartTimer()
+
 					ranges := impl.newMap()
 					fill(ranges)
 					after := liveHeap()
@@ -318,7 +357,6 @@ func benchmarkSmallMemory(b *testing.B) {
 		for _, impl := range implementations {
 			name := fmt.Sprintf("n=%d/impl=%s", count, impl.name)
 			b.Run(name, func(b *testing.B) {
-				b.ReportAllocs()
 				var held float64
 				for b.Loop() {
 					held = heldBySmallMaps(impl, count)

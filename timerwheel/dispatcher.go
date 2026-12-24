@@ -43,9 +43,8 @@ type Dispatcher[T any] struct {
 // Subscriber hears when its alarms fire. Create it with [Dispatcher.Subscribe]. Use it and its
 // alarms from one goroutine at a time.
 //
-// A subscriber that is no longer needed stops its alarms and loops over [Subscriber.Take] once, so
-// that their memory can be freed. While the dispatcher sleeps, it still holds up to about 1,000
-// stopped alarms and their values, until it wakes for another alarm.
+// To free its memory, stop its alarms and loop over [Subscriber.Take] once. The dispatcher can hold
+// up to about 1,000 stopped alarms and their values until it wakes for another alarm.
 type Subscriber[T any] struct {
 	_ noCopy
 
@@ -78,14 +77,9 @@ type Alarm[T any] struct {
 // NewDispatcher returns a dispatcher whose deadlines round up to a tick. It panics unless tick is
 // positive. Alarms fire only while [Dispatcher.Run] runs.
 //
-// An alarm fires less than one tick after its deadline, plus the time that it takes to wake the
-// goroutines. It can be up to two ticks late if its tick has begun before Run learns of it.
-//
-// It can be later still while Run moves a crowd of alarms, as [Wheel.Advance] describes. If very
-// many alarms have deadlines close together, spread them over several dispatchers.
-//
-// A shorter tick means less delay. A longer one can use less CPU time, but does not always, so
-// measure with your own load.
+// An alarm can be up to two ticks late, plus the time to wake the goroutines. If very many alarms
+// have deadlines close together, spread them over several dispatchers, because one call to
+// [Wheel.Advance] that moves them delays every other alarm.
 func NewDispatcher[T any](tick time.Duration) *Dispatcher[T] {
 	wheel := New[*Alarm[T]](time.Now(), tick)
 	return &Dispatcher[T]{
@@ -97,8 +91,8 @@ func NewDispatcher[T any](tick time.Duration) *Dispatcher[T] {
 
 // Run fires alarms until ctx ends, and then returns ctx.Err(). It panics if it is called twice.
 //
-// Alarms that were set before Run starts fire once it does. Until then, the dispatcher holds every
-// alarm that was set or stopped in memory. After Run returns, no other alarm fires.
+// Alarms that were set before Run starts fire once it does, and stay in memory until then even if
+// they were stopped. After Run returns, no other alarm fires.
 func (d *Dispatcher[T]) Run(ctx context.Context) error {
 	if d.started.Swap(true) {
 		panic("timerwheel: Run called twice")
@@ -131,41 +125,32 @@ func (s *Subscriber[T]) NewAlarm(value T) *Alarm[T] {
 	return alarm
 }
 
-// Ready receives a value when [Subscriber.Take] may have something to return. After it does, call
-// Take and loop over the result. Until then, Ready may stay silent.
-//
-// Nothing more arrives for an alarm after [Dispatcher.Run] returns, so also watch the context that
-// was given to Run.
+// Ready receives a value when [Subscriber.Take] may have something to return. After it does, loop
+// over Take, or Ready may stay silent. It also stays silent for alarms after [Dispatcher.Run]
+// returns, so watch the context of Run too.
 func (s *Subscriber[T]) Ready() <-chan struct{} {
 	return s.ready
 }
 
 // Take returns the values of the alarms that fired, in no particular order. It never blocks, and
-// can return nothing after a value from [Subscriber.Ready]. A subscriber that polls can call it on
-// every pass and ignore Ready.
+// can return nothing after a value from [Subscriber.Ready]. A subscriber that polls ignores Ready.
 //
 // The loop body can set and stop any alarm of the subscriber, including one that fired but was not
-// returned yet. If anything is left when the loop ends, Ready receives a value again. After a
-// break, the next Take returns the rest, and can leave alarms that fired later to the one after it.
+// returned yet. If any are left when the loop ends, Ready receives a value again, and later calls
+// return them.
 func (s *Subscriber[T]) Take() iter.Seq[T] {
 	// Take stays small enough to inline, because a loop over it allocates otherwise.
 	return s.takeFired
 }
 
 // Set starts the alarm, or moves its deadline. After a move, [Subscriber.Take] does not return the
-// alarm for the old deadline. A deadline that has passed fires as soon as possible.
-//
-// Compute deadline as [time.Now] plus a duration. A time without a monotonic reading makes the
-// alarm fire early or late when the wall clock is changed. [New] lists the methods that drop it.
-//
-// After [Dispatcher.Run] has returned, the alarm does not fire.
+// alarm for the old deadline. A deadline that has passed fires as soon as possible. Compute
+// deadline as [New] describes. After [Dispatcher.Run] has returned, the alarm does not fire.
 func (a *Alarm[T]) Set(deadline time.Time) {
 	a.change(a.subscriber.dispatcher.clock.deadlineTicks(deadline))
 }
 
-// Stop reports whether it kept the alarm from being returned. [Subscriber.Take] does not return a
-// stopped alarm until it is set again, and neither does a loop that is still running. After
-// [Dispatcher.Run] has returned, Stop reports whether the alarm was still set.
+// Stop keeps the alarm from being returned, even if it has fired, and reports whether it was set.
 func (a *Alarm[T]) Stop() bool {
 	wasSet := a.current != notSet
 	a.change(notSet)
@@ -273,8 +258,7 @@ func (d *Dispatcher[T]) sleepUnlessRequested(
 	}
 }
 
-// finish unlinks the alarms in the wheel and in requests, so that one the program keeps does not
-// hold the others in memory. Alarms that fired stay linked until their subscriber takes them.
+// finish unlinks the alarms that did not fire, so that a kept one holds no others in memory.
 func (d *Dispatcher[T]) finish() {
 	// Publish first, so that requests stop arriving.
 	d.published.Store(int64(finished))

@@ -24,6 +24,10 @@ channels and channels carrying immutable slices. It covers sustained throughput,
 finite bursts, with ten repetitions per case. The slice control is a best-case alternative
 that avoids payload copies and uses different ownership requirements.
 
+## Timer wheel
+
+The [timer wheel benchmarks](timerwheel) compare a `Wheel` with resetting a `time.Timer` on one goroutine, and a `Dispatcher` with `time.AfterFunc` for many goroutines. They also measure polling, firing, and moving a crowd of timers on a `Wheel` alone. The [timerwheel guide](../timerwheel/README.md#measurements) has the results and the commands.
+
 ## Run the comparison
 
 Run from the repository root with Go, Git, and `benchstat` on the path. Linux also needs `lscpu`

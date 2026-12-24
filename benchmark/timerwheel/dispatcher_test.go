@@ -152,10 +152,7 @@ func BenchmarkFireWhileOthersSet(b *testing.B) {
 }
 
 // startDispatcher returns a running dispatcher, and a function that stops it and waits for Run.
-func startDispatcher[T any](
-	b *testing.B,
-	tick time.Duration,
-) (*timerwheel.Dispatcher[T], func()) {
+func startDispatcher[T any](b *testing.B, tick time.Duration) (*timerwheel.Dispatcher[T], func()) {
 	dispatcher := timerwheel.NewDispatcher[T](tick)
 	ctx, cancel := context.WithCancel(b.Context())
 	stopped := make(chan error, 1)
@@ -171,20 +168,12 @@ func startDispatcher[T any](
 	}
 }
 
-func percentile(
-	sorted []time.Duration,
-	percent int,
-) float64 {
+func percentile(sorted []time.Duration, percent int) float64 {
 	return float64(sorted[(len(sorted)-1)*percent/100].Nanoseconds())
 }
 
 // reportCPU reports nothing where the process's CPU time cannot be read.
-func reportCPU(
-	b *testing.B,
-	used time.Duration,
-	count int,
-	unit string,
-) {
+func reportCPU(b *testing.B, used time.Duration, count int, unit string) {
 	if _, ok := processCPU(); !ok {
 		return
 	}
@@ -212,10 +201,7 @@ func benchmarkFiring(
 }
 
 // prepareFiring sets the timers again with a longer lead until they are all set before it ends.
-func prepareFiring(
-	load firingLoad,
-	newRun func(firingLoad, time.Duration) *firingRun,
-) *firingRun {
+func prepareFiring(load firingLoad, newRun func(firingLoad, time.Duration) *firingRun) *firingRun {
 	for lead := minimumLead; ; lead *= 2 {
 		run := newRun(load, lead)
 		runtime.GC()
@@ -227,10 +213,7 @@ func prepareFiring(
 }
 
 // newSchedule returns a run that has its deadlines but nothing that will fire them yet.
-func newSchedule(
-	load firingLoad,
-	lead time.Duration,
-) *firingRun {
+func newSchedule(load firingLoad, lead time.Duration) *firingRun {
 	rng := newRand()
 	run := &firingRun{
 		start:   time.Now().Add(lead),
@@ -243,10 +226,7 @@ func newSchedule(
 	return run
 }
 
-func newAfterFuncRun(
-	load firingLoad,
-	lead time.Duration,
-) *firingRun {
+func newAfterFuncRun(load firingLoad, lead time.Duration) *firingRun {
 	run := newSchedule(load, lead)
 	boxes := make([]*mailbox, load.subscribers)
 	for i := range boxes {
@@ -316,10 +296,7 @@ func (m *mailbox) Take() iter.Seq[*firing] {
 }
 
 // measure runs the subscribers until every timer has arrived, and adds what they saw to the tally.
-func (total *firingTally) measure(
-	b *testing.B,
-	run *firingRun,
-) {
+func (total *firingTally) measure(b *testing.B, run *firingRun) {
 	delivered := make(chan struct{}, len(run.inboxes))
 	finish := make(chan struct{})
 	tallies := make([]subscriberTally, len(run.inboxes))
@@ -352,10 +329,7 @@ func (total *firingTally) measure(
 	total.collectLateness(b, run.firings)
 }
 
-func (total *firingTally) collectLateness(
-	b *testing.B,
-	firings []firing,
-) {
+func (total *firingTally) collectLateness(b *testing.B, firings []firing) {
 	lost, early, repeated := 0, 0, 0
 	for _, due := range firings {
 		if due.returns == 0 {
@@ -413,11 +387,7 @@ func receiveFirings(
 }
 
 // waitForDeliveries gives up after limit, so that a lost timer fails the run and does not hang it.
-func waitForDeliveries(
-	delivered <-chan struct{},
-	count int,
-	limit time.Duration,
-) {
+func waitForDeliveries(delivered <-chan struct{}, count int, limit time.Duration) {
 	expired := time.After(limit)
 	for range count {
 		select {
@@ -483,10 +453,7 @@ func benchmarkMoves(
 
 // timeMoves calls each move on its own goroutine, and returns the time of every call and the CPU
 // time that the process used meanwhile.
-func timeMoves(
-	moves []func(time.Duration),
-	pace time.Duration,
-) ([]time.Duration, time.Duration) {
+func timeMoves(moves []func(time.Duration), pace time.Duration) ([]time.Duration, time.Duration) {
 	took := make([]time.Duration, len(moves)*moveCalls)
 	release := make(chan struct{})
 	var callers sync.WaitGroup
@@ -512,22 +479,15 @@ func timeMoves(
 }
 
 // spin waits without sleeping, because a sleep is far too coarse for a pace of microseconds.
-func spin(
-	since time.Time,
-	pace time.Duration,
-) {
-	for {
-		if time.Since(since) >= pace {
-			return
-		}
+func spin(since time.Time, pace time.Duration) {
+	elapsed := time.Since(since)
+	for elapsed < pace {
+		elapsed = time.Since(since)
 	}
 }
 
 // lateWhileOthersSet returns how late one alarm arrives while setters goroutines set other alarms.
-func lateWhileOthersSet(
-	b *testing.B,
-	setters int,
-) time.Duration {
+func lateWhileOthersSet(b *testing.B, setters int) time.Duration {
 	dispatcher, stop := startDispatcher[struct{}](b, wheelTick)
 	defer stop()
 
@@ -561,10 +521,7 @@ func lateWhileOthersSet(
 	}
 }
 
-func setUntil(
-	done <-chan struct{},
-	subscriber *timerwheel.Subscriber[struct{}],
-) {
+func setUntil(done <-chan struct{}, subscriber *timerwheel.Subscriber[struct{}]) {
 	alarms := make([]*timerwheel.Alarm[struct{}], alarmsPerSetter)
 	for i := range alarms {
 		alarms[i] = subscriber.NewAlarm(struct{}{})

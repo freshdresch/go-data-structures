@@ -107,10 +107,12 @@ func BenchmarkMove(b *testing.B) {
 					pending.wheel.Set(pending.timers[rng.IntN(live)], time.Now().Add(movedDelay))
 				}
 			})
+			// With -count, this runs again on the same timers, so now must not start over.
+			now := time.Now()
 			b.Run("impl=WheelSharedNow", func(b *testing.B) {
-				now := time.Now()
 				b.ReportAllocs()
 				for b.Loop() {
+					now = now.Add(wheelTick)
 					pending.wheel.Set(pending.timers[rng.IntN(live)], now.Add(movedDelay))
 				}
 			})
@@ -153,11 +155,7 @@ func BenchmarkPoll(b *testing.B) {
 }
 
 // benchmarkPoll moves the time forward by step on each pass, and never far enough to fire a timer.
-func benchmarkPoll(
-	b *testing.B,
-	live int,
-	step time.Duration,
-) {
+func benchmarkPoll(b *testing.B, live int, step time.Duration) {
 	start := time.Now()
 	pending := newLiveWheel(newRand(), start, wheelTick, live)
 	now := start
@@ -222,10 +220,7 @@ func newRand() *rand.Rand {
 	return rand.New(rand.NewPCG(1, 2))
 }
 
-func randomDuration(
-	rng *rand.Rand,
-	limit time.Duration,
-) time.Duration {
+func randomDuration(rng *rand.Rand, limit time.Duration) time.Duration {
 	return time.Duration(rng.Int64N(int64(limit)))
 }
 
@@ -235,10 +230,7 @@ func spreadDelay(rng *rand.Rand) time.Duration {
 
 func ignoreFiring() {}
 
-func newRuntimeTimers(
-	rng *rand.Rand,
-	live int,
-) []*time.Timer {
+func newRuntimeTimers(rng *rand.Rand, live int) []*time.Timer {
 	timers := make([]*time.Timer, live)
 	for i := range timers {
 		timers[i] = time.AfterFunc(spreadDelay(rng), ignoreFiring)
@@ -252,12 +244,7 @@ func stopRuntimeTimers(timers []*time.Timer) {
 	}
 }
 
-func newLiveWheel(
-	rng *rand.Rand,
-	start time.Time,
-	tick time.Duration,
-	live int,
-) *liveWheel {
+func newLiveWheel(rng *rand.Rand, start time.Time, tick time.Duration, live int) *liveWheel {
 	pending := &liveWheel{
 		wheel:    timerwheel.New[struct{}](start, tick),
 		timers:   make([]*timerwheel.Timer[struct{}], live),
@@ -274,10 +261,7 @@ func newLiveWheel(
 	return pending
 }
 
-func newFireSimulation(
-	tick time.Duration,
-	live int,
-) *fireSimulation {
+func newFireSimulation(tick time.Duration, live int) *fireSimulation {
 	start := time.Now()
 	rng := newRand()
 	simulation := &fireSimulation{

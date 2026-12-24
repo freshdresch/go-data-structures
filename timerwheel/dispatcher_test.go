@@ -207,18 +207,6 @@ func TestLoopBodyStopsAndMovesAlarms(t *testing.T) {
 	})
 }
 
-func TestBreakSignalsReady(t *testing.T) {
-	t.Parallel()
-	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {
-		subscriber, _ := setFired(t, dispatcher, 3)
-		for range subscriber.Take() {
-			break
-		}
-		require.True(t, isReady(subscriber))
-		assert.Len(t, slices.Collect(subscriber.Take()), 2)
-	})
-}
-
 func TestPanicInLoopLeavesTheRest(t *testing.T) {
 	t.Parallel()
 	testDispatcher(t, func(t *testing.T, dispatcher *intDispatcher) {

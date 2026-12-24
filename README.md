@@ -249,7 +249,7 @@ Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
+bazelisk test //buffer/... //ring/... //set/... //timerwheel/... //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

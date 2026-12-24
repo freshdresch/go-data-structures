@@ -211,3 +211,5 @@ go test ./timerwheel
 go test -race ./timerwheel
 go test -run '^$' -fuzz FuzzWheelMatchesModel -fuzztime 30s ./timerwheel
 ```
+
+Use Go 1.27 or later for `-race`. Older versions can crash in these tests because of a [bug in `testing/synctest`](https://github.com/golang/go/issues/76691) that Go 1.27 fixes.

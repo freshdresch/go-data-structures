@@ -15,6 +15,7 @@ go_library(
         "//ring/frontier",
         "//set",
         "//snapmap",
+        "//timerwheel",
         "//workq",
         "//workq/diagnostics",
         "//workq/durable",

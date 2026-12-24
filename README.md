@@ -2,8 +2,8 @@
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, an ordered map for
 string keys (`buzztree`), concurrent ring queues, a concurrent ordered map (`snapmap`), map-backed
-sets, and functions that complement the standard `maps` and `slices` packages. Import the packages
-you need. There is no Go package at the module root.
+sets, a timer wheel, and functions that complement the standard `maps` and `slices` packages. Import
+the packages you need. There is no Go package at the module root.
 
 ## Packages
 
@@ -15,6 +15,7 @@ you need. There is no Go package at the module root.
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
 | [`snapmap`](snapmap/README.md) | Share an ordered map between goroutines, with consistent scans and snapshots. |
+| [`timerwheel`](timerwheel/README.md) | Track many timers in one goroutine, or notify many goroutines when theirs fire. |
 | [`workq`](workq/README.md) | Distribute work to many goroutines, with batching and waiting. |
 | [`workq/runner`](workq/runner/README.md) | Own workers, retries, shutdown, and terminal cleanup. |
 | [`xmaps`](xmaps/README.md) | Collect keys or values, invert a map, or merge maps into a new result. |
@@ -32,8 +33,8 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `buzztree`, `ring/dpdk`, `ring/frontier`, `snapmap`, `workq`, `xmaps`,
-or `xslices` for another package. Import paths share the prefix
+Replace `set` with `buffer`, `buzztree`, `ring/dpdk`, `ring/frontier`, `snapmap`, `timerwheel`,
+`workq`, `xmaps`, or `xslices` for another package. Import paths share the prefix
 `github.com/freshdresch/go-data-structures/`.
 
 ## Example
@@ -203,6 +204,12 @@ Do not copy a set after first use, and do not modify it while iterating with `Al
 
 It is built for large maps with writers on several cores. With 1 million keys on 11 cores of an Apple M3 Pro, it finished 5.3 million `Set` and `Delete` calls per second, a quarter of which changed nothing, and a `tidwall/btree` behind a `sync.RWMutex` finished 1.0 million. On 1 core the locked B-tree is faster, at 0.8 µs for a call against 1.2 µs. The [`snapmap` guide](snapmap/README.md) says when to choose something else and lists all measurements.
 
+## Timer wheel
+
+[`timerwheel`](timerwheel/README.md) tracks many timers. A `Wheel` belongs to one goroutine, such as a packet loop, which passes in the time and gets back the timers that are due. A `Dispatcher` owns a wheel on its own goroutine and tells any number of subscribers that their alarms fired. A timer that was stopped is never returned, even if it had already fired.
+
+Deadlines round up to a tick that you choose. A short tick gives low delay, and a tick near 100 µs used less CPU time than `time.AfterFunc` when tens of thousands of timers fired per second, for a delay of about 0.1 ms. A program with few timers is served better by `time.Timer`.
+
 ## Map and slice helpers
 
 [`xmaps`](xmaps/maps.go) complements the standard `maps` package:
@@ -259,8 +266,8 @@ Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //buzztree/... //ring/... //set/... //snapmap/... //workq/... \
-    //xmaps/... //xslices/...
+bazelisk test //buffer/... //buzztree/... //ring/... //set/... //snapmap/... //timerwheel/... \
+    //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

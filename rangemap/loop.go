@@ -4,7 +4,7 @@ import "cmp"
 
 // loop is one run of an iterator. Its methods return false when the loop is over.
 type loop[K cmp.Ordered, V comparable] struct {
-	ranges  *Map[K, V]
+	source  *Map[K, V]
 	changes uint64
 	yield   func(Range[K], V) bool
 }
@@ -14,7 +14,7 @@ func (l *loop[K, V]) visit(item *entry[K, V]) bool {
 	if !l.yield(Range[K]{Low: item.low, High: item.high}, item.value) {
 		return false
 	}
-	l.ranges.requireUnchanged(l.changes)
+	l.source.requireUnchanged(l.changes)
 	return true
 }
 

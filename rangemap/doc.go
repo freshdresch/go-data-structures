@@ -30,14 +30,27 @@
 //   - To keep the first value of a key instead of the last one, collect the [Map.Gaps] of the new
 //     range, and then set only those.
 //
-// Values are compared with ==. A NaN equals nothing, so ranges with it never become one. If the
-// value type is or contains an interface, == panics for two values of the same type that cannot be
-// compared, such as slices. [Map.Set] can then panic long after the first of them was stored. It
-// makes every comparison before it changes the map, and [Map.Delete] compares nothing. For such
-// values, use pointers.
+// Values are compared with ==. When equal values become one range, the value of the last Set stays,
+// also for the keys outside of its bounds. That matters only for equal values that differ in their
+// bits, such as 0.0 and -0.0. A NaN equals nothing, so ranges with it never become one.
+//
+// If the value type is or contains an interface, == panics for two values of the same type that
+// cannot be compared, such as slices. [Map.Set] can then panic long after the first of them was
+// stored. It makes every comparison before it changes the map, and [Map.Delete] compares nothing.
+// For such values, use pointers.
 //
 // For a set of keys, use struct{} as the value type. Large values should also be pointers, because
-// a change moves up to 64 of them.
+// a change can move dozens of them.
+//
+// # Data that arrives in pieces
+//
+// For reassembly, a program that deletes the keys that it delivered must first raise the low bound
+// of new data to the first key that it has not delivered. Otherwise [Map.Gaps] returns delivered
+// keys again when they arrive late. For received numbers without data, nothing needs to be deleted,
+// because everything before the first hole is one range.
+//
+// If bounds come from another computer, it can create a range for every second key, so check
+// [Map.Len] and limit it.
 //
 // # Memory of string keys
 //
@@ -48,8 +61,8 @@
 // # Changes during a loop
 //
 // The body of a loop over a Map must not call Set or Delete, unless it then leaves the loop.
-// Otherwise the loop panics when it goes on, even if the call changed nothing. To change what a
-// loop finds, collect the ranges first:
+// Otherwise the loop panics when it goes on, even if the call changed nothing or came in the last
+// pass. To change what a loop finds, collect the ranges first:
 //
 //	var expired []rangemap.Range[int64]
 //	for span, lease := range leases.All() {

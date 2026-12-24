@@ -116,8 +116,10 @@ func requireStructure[K cmp.Ordered, V comparable](t *testing.T, ranges *Map[K, 
 }
 
 func TestAscendingRangesFillLeaves(t *testing.T) {
+	t.Parallel()
 	for name, overlap := range map[string]int{"touching": 0, "overlapping the last one": 1} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			const count = 100_000
 			var ranges Map[int, int]
 			for i := range count {

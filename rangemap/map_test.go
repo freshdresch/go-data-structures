@@ -5,6 +5,7 @@ import (
 	"iter"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -70,9 +71,8 @@ func TestEmptyMap(t *testing.T) {
 	ranges.Delete(1, 2)
 	_, _, found := ranges.Find(1)
 	assert.False(t, found)
-	for gap := range ranges.Gaps(1, 2) {
-		assert.Equal(t, rangemap.Range[float64]{Low: 1, High: 2}, gap)
-	}
+	gaps := slices.Collect(ranges.Gaps(1, 2))
+	assert.Equal(t, []rangemap.Range[float64]{{Low: 1, High: 2}}, gaps)
 
 	ranges.Set(math.Inf(-1), math.Inf(1), 1)
 	_, _, found = ranges.Find(math.NaN())
@@ -88,6 +88,11 @@ func TestLastOfEqualValuesStays(t *testing.T) {
 	span, value, _ := ranges.Find(-1)
 	assert.Equal(t, rangemap.Range[float64]{Low: -1, High: 1}, span)
 	assert.True(t, math.Signbit(value))
+
+	ranges.Set(-0.5, 0.5, 0)
+	span, value, _ = ranges.Find(-1)
+	assert.Equal(t, rangemap.Range[float64]{Low: -1, High: 1}, span)
+	assert.False(t, math.Signbit(value))
 }
 
 func TestNaNValuesStayApart(t *testing.T) {
@@ -124,11 +129,21 @@ func TestSetWithValuesThatCannotBeCompared(t *testing.T) {
 		assert.Equal(t, before, keysOf(ranges.All()), "%v", bounds)
 	}
 
-	ranges.Delete(102, 103)
-	span, _, _ := ranges.Find(101)
-	assert.Equal(t, rangemap.Range[int]{Low: 101, High: 102}, span)
-	ranges.Delete(101, 102)
-	assert.Len(t, keysOf(ranges.All()), len(before)-1)
+	ranges.Set(101, 103, []int{2})
+	assert.Equal(t, before, keysOf(ranges.All()))
+	// Without a neighbor in front, the replaced range is the first one that Set finds.
+	ranges.Delete(100, 101)
+	ranges.Set(101, 103, []int{2})
+	ranges.Set(100, 104, []int{3})
+	span, value, _ := ranges.Find(101)
+	assert.Equal(t, rangemap.Range[int]{Low: 100, High: 104}, span)
+	assert.Equal(t, []int{3}, value)
+
+	ranges.Delete(102, 104)
+	span, _, _ = ranges.Find(101)
+	assert.Equal(t, rangemap.Range[int]{Low: 100, High: 102}, span)
+	ranges.Delete(100, 102)
+	assert.Equal(t, count-2, ranges.Len())
 }
 
 // loops returns every kind of loop. Each visits at least one range of touching(100).

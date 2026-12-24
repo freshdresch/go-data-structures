@@ -22,8 +22,9 @@ const (
 	// Two neighbors with more entries than this are divided evenly instead of combined.
 	maxCombined = 48
 
-	// Every inner node below the root has at least minEntries children, so no tree is this deep.
-	maxInnerDepth = 16
+	// Every inner node below the root has at least minEntries children, so a deeper tree would need
+	// more than 10^13 ranges.
+	maxInnerDepth = 10
 )
 
 // entry has the value first, because Go pads a struct whose last field has no size.
@@ -157,11 +158,9 @@ func (p *path[K, V]) descend(root *node[K, V], key K, wanted target) {
 	p.leaf = current
 }
 
-func (p *path[K, V]) nextLeafStartsBefore(high K) bool {
-	if p.isLast || p.leaf.ranges[len(p.leaf.ranges)-1].high >= high {
-		return false
-	}
-
+// nextLeafLow returns where the first range of the next leaf starts. p must not lead to the last
+// leaf.
+func (p *path[K, V]) nextLeafLow() K {
 	level := p.depth - 1
 	for p.steps[level].index == len(p.steps[level].parent.children)-1 {
 		level--
@@ -170,7 +169,14 @@ func (p *path[K, V]) nextLeafStartsBefore(high K) bool {
 	for !next.isLeaf() {
 		next = next.children[0]
 	}
-	return next.ranges[0].low < high
+	return next.ranges[0].low
+}
+
+// storeEnds stores the end of each node of p in its parent again.
+func (p *path[K, V]) storeEnds() {
+	for level := p.depth - 1; level >= 0; level-- {
+		p.steps[level].parent.storeEnd(p.steps[level].index)
+	}
 }
 
 // replaceRanges puts parts in place of the ranges from start up to stop. Only the root can be out
@@ -190,14 +196,14 @@ func (n *node[K, V]) replaceRanges(start, stop int, parts []entry[K, V]) {
 }
 
 // repairChild restores the number of entries of a child after a change, and stores its end again.
-func (n *node[K, V]) repairChild(index int, lostEntries, fillLeft bool) {
+func (n *node[K, V]) repairChild(index int, canCombine, fillLeft bool) {
 	count := n.children[index].count()
 	switch {
 	case count == 0:
 		n.removeChild(index)
 	case count > maxEntries:
 		n.splitChild(index, fillLeft)
-	case lostEntries && count < minEntries:
+	case canCombine && count < minEntries:
 		n.combineChildren(max(index-1, 0))
 	default:
 		n.storeEnd(index)
@@ -230,10 +236,13 @@ func (n *node[K, V]) removeChild(index int) {
 // splitChild divides a child into halves, or leaves its left part full if fillLeft is true.
 func (n *node[K, V]) splitChild(index int, fillLeft bool) {
 	left := n.children[index]
-	right := newInner[K, V]()
+	var right *node[K, V]
 	if left.isLeaf() {
 		right = newLeaf[K, V]()
+	} else {
+		right = newInner[K, V]()
 	}
+
 	leftCount := left.count() / 2
 	if fillLeft {
 		leftCount = maxEntries

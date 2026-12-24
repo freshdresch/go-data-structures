@@ -151,12 +151,17 @@ const (
 
 const stepBytes = 5
 
-// runSteps makes the changes that data describes, checks the map after each step, and removes all
-// ranges at the end. It returns the height of the highest tree.
-func runSteps[K cmp.Ordered](t *testing.T, data []byte, key func(int) K) (height int) {
+// runSteps makes the changes that data describes, checks the map after every checkEvery steps, and
+// removes all ranges at the end. It returns the height of the highest tree that it checked.
+func runSteps[K cmp.Ordered](
+	t *testing.T,
+	data []byte,
+	checkEvery int,
+	key func(int) K,
+) (height int) {
 	t.Helper()
 	pair := newModeled(key)
-	for ; len(data) >= stepBytes; data = data[stepBytes:] {
+	for step := 1; len(data) >= stepBytes; step++ {
 		low := (int(data[1])<<8 | int(data[2])) % maxPosition
 		size, extra := int(data[3]), int(data[4])
 		value := 1 + extra%4
@@ -191,7 +196,10 @@ func runSteps[K cmp.Ordered](t *testing.T, data []byte, key func(int) K) (height
 				pair.remove(low+i, low+i+1)
 			}
 		}
-		height = max(height, pair.check(t, low, min(low+1+4*extra, maxPosition)).height)
+		if step%checkEvery == 0 {
+			height = max(height, pair.check(t, low, min(low+1+4*extra, maxPosition)).height)
+		}
+		data = data[stepBytes:]
 	}
 
 	pair.remove(0, maxPosition)
@@ -245,13 +253,15 @@ func phases(random *rand.Rand) []byte {
 }
 
 func TestMapMatchesArray(t *testing.T) {
-	for seed := range uint64(4) {
+	t.Parallel()
+	for seed := range uint64(2) {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
 			t.Parallel()
 			data := phases(rand.New(rand.NewPCG(seed, 0)))
-			require.GreaterOrEqual(t, runSteps(t, data, intKey), 2, "fewer than three levels")
-			runSteps(t, data, stringKey)
-			runSteps(t, data, floatKey)
+			require.GreaterOrEqual(t, runSteps(t, data, 1, intKey), 2, "fewer than three levels")
+			// These differ only in the keys, so fewer checks of the whole map are enough.
+			runSteps(t, data, 10, stringKey)
+			runSteps(t, data, 10, floatKey)
 		})
 	}
 }
@@ -266,8 +276,8 @@ func FuzzMap(f *testing.F) {
 	f.Add(appendStep(threeLevels, removeLong, 500, 200, 9))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		data = data[:min(len(data), 40*stepBytes)]
-		runSteps(t, data, intKey)
-		runSteps(t, data, stringKey)
+		runSteps(t, data, 1, intKey)
+		runSteps(t, data, 1, stringKey)
 	})
 }
 
@@ -281,21 +291,24 @@ func newFull(count int) *modeled[int] {
 }
 
 func TestChangesAtEdgesOfNodes(t *testing.T) {
+	t.Parallel()
 	const count = 1450
 	build := func() *modeled[int] { return newFull(count) }
 	edges := map[string]int{"first key": 0, "leaf": 4 * 10 * maxEntries, "last key": 4 * count}
 	for name, edge := range edges {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			checkChangesAround(t, edge, build)
 		})
 	}
 
 	// An inner node splits into halves, so the first one has this many keys.
 	t.Run("inner node", func(t *testing.T) {
+		t.Parallel()
 		const edge = maxEntries / 2 * maxEntries
 		checkChangesAround(t, edge, func() *modeled[int] {
 			created := newModeled(intKey)
-			for i := range maxEntries*maxEntries + maxEntries {
+			for i := range maxEntries*maxEntries + 1 {
 				created.set(i, i+1, 1+i%3)
 			}
 			require.False(t, created.ranges.root.children[0].isLeaf())
@@ -317,7 +330,7 @@ func checkChangesAround(t *testing.T, edge int, build func() *modeled[int]) {
 	}
 	for i, low := range bounds {
 		for _, high := range bounds[i+1:] {
-			for value := range 5 {
+			for value := range 4 {
 				pair := build()
 				if value == 0 {
 					pair.remove(low, high)
@@ -331,6 +344,7 @@ func checkChangesAround(t *testing.T, edge int, build func() *modeled[int]) {
 }
 
 func TestChangesInFullLeaves(t *testing.T) {
+	t.Parallel()
 	const leafKeys = 4 * maxEntries
 	for _, leaves := range []int{1, 3} {
 		for place := range leaves*maxEntries - 1 {

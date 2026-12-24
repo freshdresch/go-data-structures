@@ -65,12 +65,12 @@ func (m *Map[K, V]) Set(low, high K, value V) {
 		if first.low < low && first.value == value {
 			low = first.low
 		}
-		if first.high <= low {
-			start++
-		}
 	}
 
-	oneLeafIsEnough := way.isLast || ranges[len(ranges)-1].high > high
+	// If the next leaf starts at high, its first range can become one with the new range.
+	oneLeafIsEnough := way.isLast ||
+		ranges[len(ranges)-1].high > high ||
+		way.nextLeafLow() > high
 	if !oneLeafIsEnough {
 		m.setAcrossLeaves(&way, low, high, value)
 		return
@@ -119,7 +119,10 @@ func (m *Map[K, V]) clearToLastLeaf(way *path[K, V], low, high K) (start, stop i
 		way.descend(m.root, low, endsAfter)
 		leaf := way.leaf
 		start = searchRanges(leaf.ranges, low, endsAfter)
-		if !way.nextLeafStartsBefore(high) {
+		isLastToClear := way.isLast ||
+			leaf.ranges[len(leaf.ranges)-1].high >= high ||
+			way.nextLeafLow() >= high
+		if isLastToClear {
 			return start, skipEnded(leaf.ranges, start, high)
 		}
 
@@ -160,6 +163,12 @@ func (m *Map[K, V]) replace(way *path[K, V], start, stop int, low, high K, value
 		stop++
 	}
 
+	// A leaf that keeps its number of ranges needs no repair, as when data arrives in order.
+	if count == stop-start {
+		copy(leaf.ranges[start:], parts[:count])
+		way.storeEnds()
+		return
+	}
 	leaf.replaceRanges(start, stop, parts[:count])
 	m.size += len(leaf.ranges) - countBefore
 	m.repair(way, countBefore, fillLeft)
@@ -168,13 +177,12 @@ func (m *Map[K, V]) replace(way *path[K, V], start, stop int, low, high K, value
 // repair splits and combines nodes on the way from a changed leaf to the root, and stores the ends
 // of their children again. fillLeft makes a leaf that splits leave its left half full.
 func (m *Map[K, V]) repair(way *path[K, V], countBefore int, fillLeft bool) {
-	lostEntries := way.leaf.count() < countBefore
+	// The last leaf can be small without a loss. A small inner node always lost a child just now.
+	canCombine := way.leaf.count() < countBefore
 	for level := way.depth - 1; level >= 0; level-- {
-		parent := way.steps[level].parent
-		countBefore = parent.count()
-		parent.repairChild(way.steps[level].index, lostEntries, fillLeft)
-		lostEntries = parent.count() < countBefore
-		fillLeft = false
+		current := way.steps[level]
+		current.parent.repairChild(current.index, canCombine, fillLeft)
+		canCombine, fillLeft = true, false
 	}
 
 	if m.root.count() > maxEntries {
@@ -230,7 +238,7 @@ func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 		if m.root == nil {
 			return
 		}
-		current := loop[K, V]{ranges: m, changes: m.changes, yield: yield}
+		current := loop[K, V]{source: m, changes: m.changes, yield: yield}
 		current.all(m.root)
 	}
 }
@@ -242,7 +250,7 @@ func (m *Map[K, V]) Backward() iter.Seq2[Range[K], V] {
 		if m.root == nil {
 			return
 		}
-		current := loop[K, V]{ranges: m, changes: m.changes, yield: yield}
+		current := loop[K, V]{source: m, changes: m.changes, yield: yield}
 		current.backward(m.root)
 	}
 }
@@ -259,7 +267,7 @@ func (m *Map[K, V]) Overlapping(low, high K) iter.Seq2[Range[K], V] {
 		if m.root == nil {
 			return
 		}
-		current := loop[K, V]{ranges: m, changes: m.changes, yield: yield}
+		current := loop[K, V]{source: m, changes: m.changes, yield: yield}
 		current.overlapping(m.root, low, high)
 	}
 }

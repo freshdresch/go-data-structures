@@ -174,6 +174,14 @@ func TestInsertKeyEqualToSeparator(t *testing.T) {
 	assert.Equal(t, -1, tree.Get(key))
 }
 
+func TestAppendSplitOnlyAtEndOfMap(t *testing.T) {
+	tree := newSortedMap(3 * maxEntries)
+	// This key goes to the end of the first leaf. An append split there would leave a tiny leaf.
+	tree.Set(sortedKey(maxEntries-1)+"/new", -1)
+	const half = maxEntries / 2
+	assert.Equal(t, []int{half, half + 1, maxEntries, maxEntries}, levelSizes(tree, 0))
+}
+
 func TestAppendSplitKeepsSharedLeaf(t *testing.T) {
 	const size = 2 * maxEntries
 	tree := newSortedMap(size)

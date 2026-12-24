@@ -62,12 +62,12 @@ Use `buzztree` when you need string keys in order and you search or scan them, e
 Choose something else in these cases, based on the [benchmarks](#measurements), with tenant keys unless a case names others:
 
 - If you do not need order, use a Go map. In a map of 1 million keys, its lookups and random inserts are more than four times as fast.
-- If you build or scan very many small maps, [`tidwall/btree`](https://github.com/tidwall/btree) is faster. It builds a map of 10 keys in 0.61 µs, against 0.99 µs, and scans it in 17 ns, against 35 ns. Its lookups are slower than those of `buzztree`, at both 10 and 1,000 keys.
+- If you build or scan very many small maps, [`tidwall/btree`](https://github.com/tidwall/btree) is faster. It builds a map of 10 keys in 0.49 µs, against 0.89 µs, and scans it in 17 ns, against 35 ns. Its lookups are slower than those of `buzztree`, at both 10 and 1,000 keys.
 - If allocation rate matters, note that random inserts allocate 318 bytes per key in total, against 71 for `tidwall/btree`, which keeps the caller's key instead of copying it. Sorted inserts allocate 89 against 52.
 - If you delete most of a large map and keep the rest, a map that lost 90% of its keys keeps 142 bytes per remaining key, against 96 for `tidwall/btree`.
-- If you scan keys of more than 256 bytes, or short words, `tidwall/btree` is faster. With 1 million keys of 300 bytes, a scan takes 29 ns for each key, against 15 ns. With a file of 235,976 words, it takes 4.2 ns, against 2.0 ns.
-- If you load keys that are already in order, the `Load` method of `tidwall/btree` takes 25 ns for each key, against 91 ns with `Set` of `buzztree`.
-- If random inserts or writes after a clone dominate, [`statedb/part`](https://github.com/cilium/statedb) is faster. The first insert after a `Clone` of 1 million keys takes 2.2 µs, against 1.8 µs for `tidwall/btree` and 0.74 µs for `statedb/part`.
+- If you scan keys of more than 256 bytes, or short words, `tidwall/btree` is faster. With 1 million keys of 300 bytes, a scan takes 26 ns for each key, against 17 ns. With the 235,976 words of `/usr/share/dict/words` on macOS, it takes 3.4 ns, against 2.2 ns.
+- If you load keys that are already in order, the `Load` method of `tidwall/btree` takes 26 ns for each key, against 92 ns with `Set` of `buzztree`.
+- If random inserts or writes after a clone dominate, [`statedb/part`](https://github.com/cilium/statedb) is faster. The first insert after a `Clone` of 1 million keys takes 2.1 µs, against 0.77 µs for `statedb/part`. `tidwall/btree` takes about as long as `buzztree`.
 
 ## What it can do
 

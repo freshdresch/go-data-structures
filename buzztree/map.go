@@ -3,18 +3,14 @@
 // A [Map] finds a key in logarithmic time and keeps its keys in byte order, the order of < on Go
 // strings. It is built for keys that share long prefixes, such as "tenant-0001/orders/42".
 //
-// # Large values
+// # Memory
 //
 // The map stores values directly in its nodes. Inserts move them, and the first write to a node
 // after [Map.Clone] copies all values in that node. If your values are large, store pointers to
 // them.
 //
-// # Memory kept alive by returned keys
-//
-// The map returns keys without copying them. A returned key stays valid after any later change to
-// the map, but it can keep the key storage of a whole node alive, up to 20 KiB. A key of more than
-// 256 bytes keeps only itself alive. If you keep a few keys for a long time, copy them with
-// [strings.Clone]. For keys of a named string type K, write K(strings.Clone(string(key))).
+// The map returns keys without copying them, which can keep more memory alive than the keys need.
+// See [Map] for when to copy them.
 package buzztree
 
 import (
@@ -28,9 +24,10 @@ import (
 // The rules for concurrent use are those of a Go map. Concurrent reads are safe, and a write needs
 // exclusive access. [Map.Clone] counts as a write.
 //
-// The map returns keys without copying them. A returned key can keep the key storage of a whole
-// node alive, up to 20 KiB. A key of more than 256 bytes keeps only itself alive. To keep a key for
-// a long time, copy it with K(strings.Clone(string(key))).
+// The map returns keys without copying them. A returned key stays valid after any later change, but
+// it can keep the key storage of a whole node alive, up to 20 KiB. A key of more than 256 bytes
+// keeps only itself alive. To keep a key for a long time, copy it with
+// K(strings.Clone(string(key))).
 //
 // Every method panics if it is called on a nil *Map.
 type Map[K ~string, V any] struct {

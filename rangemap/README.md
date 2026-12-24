@@ -185,7 +185,9 @@ To include the last key, use an end that is one past it.
 - Do not copy a map after first use. `go vet` reports copies.
 - Use pointers for large values, because a change can move dozens of them.
 - `Find`, a change to a few ranges, and the first result of a loop take logarithmic time in the number of ranges. Leaving a loop early skips the rest of its work. One `Set` or `Delete` over very many ranges takes time in proportion to their number. Over 1 million ranges, it took about 8 ms.
-- Most writes allocate nothing. A write allocates when a node splits and the map has no removed one to use again. A map keeps at most one removed leaf and one removed inner node, which take less than 3 KB with 8-byte keys and values. While 4,000 separate ranges moved forward, a `Set` with its `Delete` allocated nothing. When 5% of the segments of a stream arrived 100,000 segments late, the map needed a new leaf about once in 20,000 segments.
+- Most writes allocate nothing. A write allocates when the first leaf grows, or when a node splits and the map has no removed one to use again. A map keeps at most one removed leaf and one removed inner node. While 4,000 separate ranges moved forward, a `Set` with its `Delete` allocated nothing. When 5% of the segments of a stream arrived 100,000 segments late, the map needed a new leaf about once in 20,000 segments.
+- If one `Set` or `Delete` empties several leaves, the map keeps only one of them and allocates the others again when it needs them. In a map of 4,000 ranges, adding 200 and then deleting 200 with one call allocated about 4.5 times.
+- A map that is empty again keeps up to three nodes. They take less than 5 KB with 8-byte keys and values. Each leaf has room for 64 ranges with their values, so large values take much more.
 - A map keeps the strings that it got as bounds. A piece of a larger string keeps all of it in memory, and `strings.Clone` avoids that.
 
 ## How it works

@@ -22,8 +22,9 @@ func (*noCopy) Unlock() {}
 // Several goroutines can read a Map at once. If any goroutine calls Set or Delete, the callers
 // must synchronize every access.
 //
-// After ranges are removed, a Map keeps up to two empty nodes of its tree for later. With 8-byte
-// keys and values, they take less than 3 KB.
+// A Map keeps up to two removed nodes of its tree for later, and an emptied Map also keeps its last
+// leaf. Together they take less than 5 KB with 8-byte keys and values, and more with larger ones,
+// because each leaf has room for 64 ranges with their values.
 //
 // To empty a Map, assign Map[K, V]{} to it, but not while a loop over it runs.
 type Map[K cmp.Ordered, V comparable] struct {

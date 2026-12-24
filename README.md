@@ -238,14 +238,15 @@ go test -race ./...
 ```
 
 The comparison benchmarks live in a [separate module](benchmark/README.md). Run its tests and
-lint checks separately. With `golangci-lint` installed, check both modules:
+lint checks separately. With `golangci-lint` installed, check all three modules:
 
 ```sh
 golangci-lint run
 (cd benchmark && go test ./... && go test -race ./... && golangci-lint run)
+(cd benchmark/intervalmap && go test ./... && golangci-lint run)
 ```
 
-The `intervalmap` benchmarks are a third module, `benchmark/intervalmap`, which needs Go 1.27.
+The third module, `benchmark/intervalmap`, needs Go 1.27.
 
 Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.bazel](MODULE.bazel)
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:

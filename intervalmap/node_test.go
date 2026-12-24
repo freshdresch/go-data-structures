@@ -234,6 +234,18 @@ func TestDeletedValueIsNotKeptAlive(t *testing.T) {
 	runtime.KeepAlive(&ranges)
 }
 
+func TestEvenDivisionStoresEqualHighAgain(t *testing.T) {
+	var ranges Map[string, *int]
+	for i := range 3 * maxEntries {
+		ranges.Set(testKey(i), testKey(1000), nil)
+	}
+	for i := range maxEntries + minEntries {
+		_, deleted := ranges.Delete(testKey(i), testKey(1000))
+		require.True(t, deleted)
+		requireMapStructure(t, &ranges)
+	}
+}
+
 func TestDeletedKeyIsNotKeptAlive(t *testing.T) {
 	longKey := func(position int) string {
 		return strings.Repeat("k", 100) + testKey(position)

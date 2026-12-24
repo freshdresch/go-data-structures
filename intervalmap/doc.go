@@ -11,16 +11,16 @@
 //   - For integers, use last + 1 in a type that can hold it. For ports, that is uint32(last) + 1,
 //     because in uint16 the end after 65535 would be 0.
 //   - For strings, use last + "\x00".
-//   - For floats, use [math.Nextafter] or [math.Nextafter32] toward positive infinity. Infinity
+//   - For floats, use [math.Nextafter] or [math.Nextafter32] toward positive infinity, which
 //     itself cannot be inside a range.
 //
 // The largest value of an integer type cannot be inside a range either, and strings have no
 // largest value. For a range without an end, use an end above every key in the program.
 //
 // Times can be int64 keys from [time.Time.UnixNano], which is already an exclusive end when the
-// time is the first moment after the range. It covers the years 1678 to 2262 and wraps without an
-// error outside of them, also for the zero time. Coarser units round, so a range can lose its
-// last part.
+// time is the first moment after the range. It covers the years 1678 to 2262. Outside of them,
+// also for the zero time, the result is meaningless and there is no error. Coarser units round,
+// so a range can lose its last part.
 //
 // For IP addresses, github.com/gaissmai/interval is a better fit.
 //
@@ -28,8 +28,8 @@
 //
 // A Map holds one value for each exact range. To keep several, use a value type that holds them,
 // such as a slice. Large values should be pointers, because the map reserves room for up to 32
-// values at a time, and an insert moves some of its neighbors. A string key that is a piece of a
-// larger string keeps all of it alive, so consider [strings.Clone].
+// values at a time, and an insert moves some of the values next to the new one. A string key that
+// is a piece of a larger string keeps all of it alive, so consider [strings.Clone].
 //
 // A Map does not merge or cut ranges. A program whose ranges must not overlap has to check with
 // [Map.Overlapping] before it inserts.

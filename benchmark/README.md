@@ -17,6 +17,10 @@ Each report lists the results of one 10-round campaign, including xsync and Work
 queue. The [crossbeam comparison](crossbeam/README.md) runs the ring buffers in crossbeam's channel
 benchmark suite.
 
+## Interval map
+
+The [`intervalmap` benchmarks](intervalmap) are a module of their own, because one of the libraries that they compare needs Go 1.27. The [package README](../intervalmap/README.md#measurements) has the results and the commands.
+
 ## Workq experiments
 
 The [lightweight-record batching report](workq/lightweight.md) compares workq with individual-record

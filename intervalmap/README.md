@@ -93,7 +93,9 @@ Other libraries are a better choice in these cases:
 
 - **IP addresses:** [`gaissmai/interval`](https://github.com/gaissmai/interval) keeps IPv4 and IPv6 apart in one tree and takes ranges that include their last address. It can also find the most specific range around a point and the ranges inside a range, loop backward, and keep old versions of the tree. Readers of an old version need no lock while another goroutine makes a new one. It needs Go 1.27.
 - **Several values for one range, or keys with a comparison function:** [`rdleal/intervalst`](https://github.com/rdleal/intervalst) has both. It also has rank, select, floor, and ceiling, and it can save a tree. Several goroutines can share one, because it takes a lock on every call.
-- **Ranges that never overlap, where a new range cuts or replaces old ones:** `intervalmap` does not cut or merge ranges. A program that must keep its ranges apart has to check with `Overlapping` before it calls `Set`.
+- **Ranges that never overlap, with cutting and merging:** gVisor's [`segment`](https://github.com/google/gvisor/tree/master/pkg/segment) package has them for integer keys. It is a template that generates code, not a package to import directly.
+
+`intervalmap` does not cut or merge ranges. A program that must keep its ranges apart has to check with `Overlapping` before it calls `Set`.
 
 ## Ends of ranges
 
@@ -103,14 +105,14 @@ To include the last key, use an end that is one past it. The bounds of a query n
 |---|---|
 | Integers | `last + 1`, in a type that can hold it |
 | Strings | `last + "\x00"` |
-| Floats | `math.Nextafter(last, math.Inf(1))`, or `math.Nextafter32` for `float32` |
+| Floats | `math.Nextafter(last, math.Inf(1))`, or `math.Nextafter32(last, float32(math.Inf(1)))` for `float32` |
 
 - The largest value of an integer type, and positive infinity, cannot be inside a range. Strings have no largest value. For a range without an end, use an end above every key in the program.
-- Times can be `int64` keys from `UnixNano`. That is already an exclusive end if the time is the first moment after the range. It covers the years 1678 to 2262, and outside of them it wraps without an error, also for the zero `time.Time`.
+- Times can be `int64` keys from `UnixNano`. That is already an exclusive end if the time is the first moment after the range. It covers the years 1678 to 2262. Outside of them, also for the zero `time.Time`, the result is meaningless and there is no error. Coarser units, such as `Unix`, round, so a range can lose its last part.
 
 ## What to know
 
-- `Set` panics unless `low < high`. Check bounds that come from outside the program first. `Get`, `Delete`, and `Overlapping` find nothing for such bounds.
+- `Set` panics unless `low < high`. Check bounds that come from outside the program first. `Get`, `Delete`, and `Overlapping` find nothing for such bounds, and `Containing` finds nothing for a NaN.
 - The map holds one value for each exact range. To keep several, use a value type that holds them, such as a slice.
 - A loop panics if it goes on after its body added or deleted a range. The body can replace the value of a range that is in the map, and it can change the map and then leave the loop.
 - Several goroutines can read a map at once. If any goroutine changes it, which includes replacing a value, you must synchronize every access.
@@ -121,14 +123,14 @@ To include the last key, use an end that is one past it. The bounds of a query n
 
 ## How it works
 
-The map is a B+ tree with up to 32 entries in each node. The ranges are in the leaves, ordered by their low end and then by their high end. For each child, an inner node stores where the child's first range starts and the largest high end of all ranges below it. A query skips a child if that largest end is not after the start of the query, and stops at the first child that starts after the query ends.
+The map is a B+ tree with up to 32 entries in each node. The ranges are in the leaves, ordered by their low end and then by their high end. For each child, an inner node stores where the child's first range starts and the largest high end of all ranges below it. A query skips a child if that largest end is not after the start of the query, and stops at the first child that starts at or after the end of the query.
 
 A query with `k` results visits at most `k + 1` paths from the root to a leaf. The low ends in a node are next to each other in memory, and so are the high ends, so a query over numbers loads few cache lines. A comparison of strings has to follow a pointer to the bytes, so the gain is smaller there.
 
 ## Measurements
 
 - Machine: an Apple M3 Pro and Go 1.27.5, on one core. Linux is not measured.
-- Each time is the median of 5 rounds. Other programs ran during some of them, so treat differences under about 20% as ties.
+- Each time is the median of 5 rounds. Other programs ran during some of them, and single rounds took 0.6 to 2.5 times the median. The size of a gap is therefore approximate, but the slowest round of `intervalmap` was faster than the fastest round of every other library in every timed row.
 - Keys are `int64`, or strings of 40 bytes of which the first 27 are the same. Values are `int64`.
 - Libraries: `gaissmai/interval` v0.11.0, `rdleal/intervalst` v1.5.0, `zyedidia/generic` v1.2.1, and `etcd/pkg/v3/adt` v3.7.5. A dash means that the library does not support the row. `gaissmai/interval` has no string keys, and `zyedidia/generic` cannot hold two ranges with the same low end.
 

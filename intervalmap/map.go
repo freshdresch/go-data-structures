@@ -136,7 +136,8 @@ func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 }
 
 // Containing returns an iterator over the ranges that contain key and their values, ordered by
-// Low and then by High. The loop panics if it goes on after its body added or deleted a range.
+// Low and then by High. There are none for a NaN. The loop panics if it goes on after its body
+// added or deleted a range.
 func (m *Map[K, V]) Containing(key K) iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if m.root == nil {

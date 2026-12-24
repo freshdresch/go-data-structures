@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "rangemap",
+    srcs = [
+        "doc.go",
+        "loop.go",
+        "map.go",
+        "node.go",
+    ],
+    importpath = "github.com/freshdresch/go-data-structures/rangemap",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "rangemap_test",
+    srcs = [
+        "example_test.go",
+        "map_test.go",
+        "model_test.go",
+        "node_test.go",
+    ],
+    embed = [":rangemap"],
+    deps = [
+        "@com_github_stretchr_testify//assert:assert",
+        "@com_github_stretchr_testify//require:require",
+    ],
+    visibility = ["//:__subpackages__"],
+)

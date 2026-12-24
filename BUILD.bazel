@@ -11,6 +11,7 @@ go_library(
         "//buffer",
         "//buzztree",
         "//intervalmap",
+        "//rangemap",
         "//ring",
         "//ring/dpdk",
         "//ring/frontier",

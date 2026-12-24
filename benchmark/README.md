@@ -21,6 +21,10 @@ benchmark suite.
 
 The [`intervalmap` benchmarks](intervalmap) are a module of their own, because one of the libraries that they compare needs Go 1.27. The [package README](../intervalmap/README.md#measurements) has the results and the commands.
 
+## Range map
+
+The [`rangemap` benchmarks](rangemap) compare the package with `regiontree` from `axisds` and with slices of ranges. The [package README](../rangemap/README.md#measurements) has the results and the commands.
+
 ## Workq experiments
 
 The [lightweight-record batching report](workq/lightweight.md) compares workq with individual-record

@@ -68,8 +68,8 @@ type level[T any] struct {
 // of tick after start, so a shorter tick means less delay, but not always more CPU time.
 //
 // Compute start and every other time as [time.Now] plus a duration. UTC, Local, In, AddDate, Round,
-// Truncate, and parsing drop the monotonic reading, and timers then fire early or late when the
-// wall clock is changed.
+// Truncate, and parsing give a time without a monotonic reading. Timers then fire early or late when
+// the wall clock is changed.
 //
 // Every time but a deadline must be within about 292 years of start, so start cannot be the zero
 // [time.Time].

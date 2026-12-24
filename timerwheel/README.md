@@ -159,7 +159,7 @@ The dispatcher follows the style of io_uring. Subscribers put requests in one sh
 | | 10,000 | 29 ns | 18 ns | 49 ns |
 | | 1 million | 117 ns | 65 ns | 141 ns |
 
-Setting and stopping a new timer from `time.AfterFunc` each time took 82 to 98 ns and one allocation. The wheel allocates nothing. Moving a deadline later puts off some work until the timer's old slot comes up, and that work is not included. The checks for due timers do not include a clock reading. Firing was not compared with `time.Timer` on one goroutine, because the wheel's rows run in simulated time.
+Setting and stopping a new timer from `time.AfterFunc` each time took 82 to 98 ns and one allocation. The wheel allocates nothing. Moving a deadline later puts off some work until the timer's old slot comes up, and that work is not included. The column for one clock reading includes the benchmark's own step of the time, which is several nanoseconds of each move. The checks for due timers do not include a clock reading. Firing was not compared with `time.Timer` on one goroutine, because the wheel's rows run in simulated time.
 
 | Load on a `Wheel` | 100 pending | 10,000 pending | 1 million pending |
 |---|---|---|---|

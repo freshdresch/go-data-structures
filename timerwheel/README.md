@@ -102,7 +102,7 @@ context canceled
 
 The figures are from the [measurements](#measurements).
 
-- **Use `Wheel`** in a loop that already runs on every packet or event and reads the clock once per pass. Checking for due timers took 11 to 68 ns, and moving a deadline later took 8 to 44 ns, with up to 1 million timers pending. Neither figure includes the clock reading.
+- **Use `Wheel`** in a loop that already runs on every packet or event and reads the clock once per pass. Checking for due timers took 11 to 68 ns, and moving a deadline later took 17 to 65 ns, with up to 1 million timers pending. Neither figure includes the clock reading.
 - **Use `Dispatcher`** when tens of thousands of timers fire per second and a delay of about 0.1 ms is acceptable. At 50,000 timers per second and a tick of 100 µs, it used 2.0 µs of CPU time for each timer, and `time.AfterFunc` used 5.2 µs. Half of the timers arrived within 76 µs of their deadline and 99% within 0.15 ms, against 7 µs and 0.04 ms.
 - **Use `time.Timer`** for everything else. It has exact deadlines, and it is as fast or faster when you read the clock for every call, when few timers fire, or when timers must arrive within about 20 µs.
 
@@ -135,7 +135,7 @@ A program that needs both short and long ticks can run two dispatchers.
 - After a value from `Ready`, always loop over `Take`. A subscriber that polls can call `Take` on every pass and ignore `Ready`.
 - Alarms fire only while `Run` runs. A subscriber must also watch the context that you gave to `Run`, because `Ready` stays silent for alarms after `Run` returns.
 - A subscriber that is slow to call `Take` delays only its own alarms. Nothing is dropped.
-- Very many alarms with deadlines close together, from one subscriber or from many, can delay every other alarm, because the dispatcher moves such a crowd in one call to `Advance`. With 1 million of them, another alarm was up to 0.13 to 0.24 s late in a test. Spread that many alarms over several dispatchers.
+- Very many alarms with deadlines close together, from one subscriber or from many, can delay every other alarm, because the dispatcher moves such a crowd in one call to `Advance`. With 1 million of them, another alarm was up to 0.11 to 0.16 s late in four runs. Spread that many alarms over several dispatchers.
 - When you no longer need a subscriber, stop its alarms and loop over `Take` once. While the dispatcher sleeps, it can hold up to about 1,000 stopped alarms and their values in memory, until it wakes for another alarm.
 
 ## How it works
@@ -155,9 +155,9 @@ The dispatcher follows the style of io_uring. Subscribers put requests in one sh
 |---|---|---|---|---|
 | Set and stop | 100 | 29 ns | 17 ns | 48 ns |
 | | 1 million | 29 ns | 18 ns | 48 ns |
-| Move a deadline later | 100 | 23 ns | 8 ns | 42 ns |
-| | 10,000 | 24 ns | 12 ns | 42 ns |
-| | 1 million | 125 ns | 44 ns | 134 ns |
+| Move a deadline later | 100 | 27 ns | 17 ns | 49 ns |
+| | 10,000 | 29 ns | 18 ns | 49 ns |
+| | 1 million | 117 ns | 65 ns | 141 ns |
 
 Setting and stopping a new timer from `time.AfterFunc` each time took 82 to 98 ns and one allocation. The wheel allocates nothing. Moving a deadline later puts off some work until the timer's old slot comes up, and that work is not included. The checks for due timers do not include a clock reading. Firing was not compared with `time.Timer` on one goroutine, because the wheel's rows run in simulated time.
 

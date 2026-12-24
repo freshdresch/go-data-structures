@@ -143,6 +143,9 @@ func TestSetWithValuesThatCannotBeCompared(t *testing.T) {
 	// Without a neighbor in front, the replaced range is the first one that Set finds.
 	ranges.Delete(100, 101)
 	ranges.Set(101, 103, []int{2})
+	// The slice behind a gap is not touched.
+	ranges.Delete(98, 101)
+	ranges.Set(98, 99, []int{2})
 	ranges.Set(100, 104, []int{3})
 	span, value, _ := ranges.Find(101)
 	assert.Equal(t, rangemap.Range[int]{Low: 100, High: 104}, span)

@@ -207,6 +207,7 @@ func BenchmarkSegments(b *testing.B) {
 		{loss: 0.01, lag: 1000},
 		{loss: 0.05, lag: 1000},
 		{loss: 0.05, lag: 20_000},
+		{loss: 0.05, lag: 100_000},
 	}
 
 	for _, load := range loads {

@@ -30,6 +30,9 @@
 //   - To keep the first value of a key instead of the last one, collect the [Map.Gaps] of the new
 //     range, and then set only those.
 //
+// Set and Delete do not report what they replace. If the program has to release it, loop over
+// [Map.Overlapping] with the same bounds first, and cut the results with max and min.
+//
 // Values are compared with ==. When equal values become one range, the value of the last Set stays,
 // also for the keys outside of its bounds. That matters only for equal values that differ in their
 // bits, such as 0.0 and -0.0. A NaN equals nothing, so ranges with it never become one.
@@ -55,6 +58,9 @@
 // Check bounds that come from another computer first. Set panics if low is greater than high, which
 // also happens when an offset plus a length wraps. A peer can also create a range for every second
 // key, so check [Map.Len] and limit it.
+//
+// To find the first range after a position, take the first result of [Map.Overlapping] from there
+// to a high end, and leave the loop. That range can start before the position.
 //
 // # Memory of string keys
 //

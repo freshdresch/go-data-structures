@@ -91,11 +91,55 @@ missing 1500 3000
 last 3000 4000
 ```
 
+### Received data
+
+These are the steps of a TCP or QUIC receiver. Each takes logarithmic time in the number of ranges, and none loops over the whole map.
+
+```go
+package main
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/freshdresch/go-data-structures/rangemap"
+)
+
+func main() {
+	var received rangemap.Map[int64, struct{}]
+	received.Set(3000, 4000, struct{}{})
+	received.Set(6000, 7000, struct{}{})
+
+	// The whole block that new data became a part of, for a SACK option.
+	received.Set(4000, 5000, struct{}{})
+	block, _, _ := received.Find(4000)
+	fmt.Println("block", block.Low, block.High)
+
+	// The first range that ends after a position. It can start before the position.
+	for span := range received.Overlapping(5500, math.MaxInt64) {
+		fmt.Println("next", span.Low, span.High)
+		break
+	}
+
+	// Remove everything up to a position.
+	received.Delete(0, 5000)
+	fmt.Println("ranges", received.Len())
+}
+```
+
+Output:
+
+```text
+block 3000 5000
+next 6000 7000
+ranges 1
+```
+
 ## When to use it
 
 Use `rangemap` when a later range replaces an earlier one, and the keys are integers, floats, or strings. Examples are received sequence numbers, file extents, the state of pages, and schedules. The figures below are from the [measurements](#measurements).
 
-- **Compared with a sorted slice of ranges:** the slice is the better choice for data that rarely changes, or for up to a few hundred ranges. Its lookups and loops are faster, but each write moves everything behind it. With 1 million ranges, overwriting a random one took 171 µs, and 0.32 µs with `rangemap`. The slice pays off there only with [thousands of reads for each write](#reads-and-writes-together).
+- **Compared with a sorted slice of ranges:** the slice is the better choice for data that rarely changes, or for up to a few hundred ranges. Its loops are faster and its lookups slightly faster, but a write that changes the number of ranges moves everything behind it. With 1 million ranges, overwriting a random one took 171 µs, and 0.32 µs with `rangemap`. The slice pays off there only with [more than a thousand reads for each write](#reads-and-writes-together).
 - **Compared with [`regiontree`](https://github.com/RaduBerinde/axisds):** `rangemap` took about half the time or less for lookups and loops, and about a fifth or less for writes. `regiontree` can also compute a new value from the old one, clone a map cheaply, loop backward over a part of the map, and use keys with a comparison function.
 - **For very few ranges that only hold keys,** such as the acknowledged data of one connection, a small slice that is scanned from the start is the fastest: 6 ns for each segment against 21 ns with 1 range on average, and 8 ns against 16 ns with 10.
 
@@ -108,6 +152,8 @@ A range that is cut keeps its value in both parts, so a value must not depend on
 - **Extents:** store the physical position minus the logical one, not the physical start. Extents that are next to each other in both then also become one range.
 - **Buffers:** store a pointer to a struct with the buffer and the key of its first byte. Different pointers never become one range.
 - **Keeping the first value instead of the last one:** collect the `Gaps` between the bounds of the new range, and then set only those.
+
+`Set` and `Delete` do not report what they replace. If the program has to release it, such as the blocks of an extent, loop over `Overlapping` with the same bounds first, and cut the results with `max` and `min`.
 
 Values are compared with `==`. For values that cannot be compared, such as slices, use pointers. A value type that is or contains an interface compiles, but `Set` panics when it compares two values that cannot be compared.
 
@@ -138,7 +184,8 @@ To include the last key, use an end that is one past it.
 - Several goroutines can read a map at once. If any goroutine calls `Set` or `Delete`, you must synchronize every access.
 - Do not copy a map after first use. `go vet` reports copies.
 - Use pointers for large values, because a change can move dozens of them.
-- One `Set` or `Delete` over very many ranges takes time in proportion to their number. Over 1 million ranges, it took about 8 ms.
+- `Find`, a change to a few ranges, and the first result of a loop take logarithmic time in the number of ranges. Leaving a loop early skips the rest of its work. One `Set` or `Delete` over very many ranges takes time in proportion to their number. Over 1 million ranges, it took about 8 ms.
+- Most writes allocate nothing. A write allocates when a leaf splits, and removed leaves are not reused. While 4,000 separate ranges moved forward, a `Set` with its `Delete` allocated 0.03 times on average.
 - A map keeps the strings that it got as bounds. A piece of a larger string keeps all of it in memory, and `strings.Clone` avoids that.
 
 ## How it works
@@ -153,17 +200,17 @@ Most writes change one leaf. A write that covers more removes the ranges of one 
 - Each time is the median of 5 rounds, unless its table says otherwise. Other programs ran during many of them, so treat differences under about 20% as ties.
 - Keys and values are `int64`, and values are random from 1 to 1,000.
 - "Sorted slice" is a slice of ranges with binary search. "Scanned slice" is searched from the start and holds only keys, as in [`golang.org/x/net/quic`](https://go.googlesource.com/net/+/master/quic/rangeset.go). `regiontree` is from `axisds` v3 at commit `54e03a7b4b4a`.
-- gVisor's [`segment`](https://github.com/google/gvisor/tree/master/pkg/segment) is a template that generates code for integer keys, not a package to import. It was measured with a copy for `int64` that is not in this repository.
+- gVisor's [`segment`](https://github.com/google/gvisor/tree/master/pkg/segment) is a template that generates code for integer keys, not a package to import. The version from commit `88ed0b2c0e0c` was measured with a copy for `int64` that is not in this repository.
 
 ### Overwrite a random range
 
-The map stays at about the given number of ranges. The rows up to 1,000 ranges give the fastest of 21 rounds, because other programs disturbed them most. In every one of these rounds, `rangemap` was faster than `regiontree` and gVisor.
+The first column is the average number of ranges in the map, rounded. The rows up to 1,000 ranges give the fastest of 21 rounds, because other programs disturbed them most. In every one of these rounds, `rangemap` was faster than `regiontree` and gVisor.
 
 | Ranges | `rangemap` | `regiontree` | gVisor | Sorted slice |
 |---|---|---|---|---|
-| 4 | 34 ns | 197 ns | 82 ns | 27 ns |
-| 16 | 47 ns | 325 ns | 111 ns | 41 ns |
-| 64 | 69 ns | 453 ns | 132 ns | 56 ns |
+| 6 | 34 ns | 197 ns | 82 ns | 27 ns |
+| 18 | 47 ns | 325 ns | 111 ns | 41 ns |
+| 67 | 69 ns | 453 ns | 132 ns | 56 ns |
 | 256 | 78 ns | 644 ns | 147 ns | 83 ns |
 | 1,000 | 86 ns | 754 ns | 171 ns | 170 ns |
 | 10,000 | 131 ns | 999 ns | 233 ns | 1,534 ns |
@@ -192,7 +239,7 @@ The map stays at about the given number of ranges. The rows up to 1,000 ranges g
 
 ### Reads and writes together
 
-The lookups and loops above read a map that is already built, so they leave out what it costs to keep a slice in order. The slice is never sorted again, but each write moves all ranges behind it. This is how many reads for each random overwrite the slice needs to make up for that:
+The lookups and loops above read a map that is already built, so they leave out what it costs to keep a slice in order. The slice is never sorted again, but a write that changes the number of ranges moves all ranges behind it, as nearly every random overwrite does. This is how many reads for each random overwrite the slice needs to make up for that:
 
 | Ranges | Extra time for a write to the slice | Lookups for each write | Loops for each write |
 |---|---|---|---|
@@ -200,11 +247,11 @@ The lookups and loops above read a map that is already built, so they leave out 
 | 100,000 | 16.5 µs | about 3,000 | about 360 |
 | 1 million | 170 µs | about 5,000 | about 1,300 |
 
-These are calculated from the medians in the tables. At 10,000 and 100,000 ranges, the lookups differ by less than 10%, so the numbers of lookups there are rough.
+These are calculated from the medians in the tables. The lookups differ by less than 20%, which counts as a tie above, so the numbers of lookups show only the order of magnitude.
 
 ### Segments that arrive with losses
 
-Segments of 1,460 keys arrive in order, except that a lost one arrives later. Everything before the first hole is deleted. Each figure is the time for one segment with its delete.
+Segments of 1,460 keys arrive in order, except that a lost one arrives later. Everything before the first hole is deleted. Each figure is the time for one segment with its delete. The last row gives the fastest of 11 rounds, because other programs disturbed it.
 
 | Loss, delay of a lost segment | Average ranges | `rangemap` | `regiontree` | gVisor | Sorted slice | Scanned slice |
 |---|---|---|---|---|---|---|
@@ -212,6 +259,7 @@ Segments of 1,460 keys arrive in order, except that a lost one arrives later. Ev
 | 1%, 1,000 segments | 10 | 16 ns | 159 ns | 14 ns | 11 ns | 8 ns |
 | 5%, 1,000 segments | 47 | 21 ns | 205 ns | 24 ns | 14 ns | 25 ns |
 | 5%, 20,000 segments | 950 | 29 ns | 339 ns | 38 ns | 29 ns | 422 ns |
+| 5%, 100,000 segments | 4,750 | 42 ns | 611 ns | 62 ns | 119 ns | 2,819 ns |
 
 ### Overwrite 1 million ranges with one
 
@@ -230,7 +278,7 @@ Each figure is the median of 5 runs, which varied by up to a factor of 2.7.
 | A whole map with 1 range | 200 B | 456 B | 208 B | 48 B |
 | A whole map with 10 ranges | 488 B | 1,064 B | 832 B | 408 B |
 
-The queries of all of these allocate nothing. A write to `regiontree` allocates once on average with 1,000 different values.
+The queries of all of these allocate nothing. An overwrite of a random range allocates less than once in 100 writes with `rangemap`, and once on average with `regiontree`.
 
 ## Run the benchmarks and tests
 

@@ -1,9 +1,10 @@
 # Go data structures
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, an ordered map for
-string keys (`buzztree`), concurrent ring queues, a concurrent ordered map (`snapmap`), map-backed
-sets, a timer wheel, and functions that complement the standard `maps` and `slices` packages. Import
-the packages you need. There is no Go package at the module root.
+string keys (`buzztree`), a map from ranges to values (`intervalmap`), concurrent ring queues, a
+concurrent ordered map (`snapmap`), map-backed sets, a timer wheel, and functions that complement
+the standard `maps` and `slices` packages. Import the packages you need. There is no Go package at
+the module root.
 
 ## Packages
 
@@ -11,6 +12,7 @@ the packages you need. There is no Go package at the module root.
 |---|---|
 | [`buffer`](buffer/README.md) | Reuse fixed-capacity storage and consume elements from either end. |
 | [`buzztree`](buzztree/README.md) | Keep string keys in order, with range, prefix, and position lookups. |
+| [`intervalmap`](intervalmap/README.md) | Find the ranges that contain a key or overlap another range. |
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
@@ -33,8 +35,8 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `buzztree`, `ring/dpdk`, `ring/frontier`, `snapmap`, `timerwheel`,
-`workq`, `xmaps`, or `xslices` for another package. Import paths share the prefix
+Replace `set` with `buffer`, `buzztree`, `intervalmap`, `ring/dpdk`, `ring/frontier`, `snapmap`,
+`timerwheel`, `workq`, `xmaps`, or `xslices` for another package. Import paths share the prefix
 `github.com/freshdresch/go-data-structures/`.
 
 ## Example
@@ -140,6 +142,12 @@ lifetimes and aliasing restrictions. After `Put`, stop using both the buffer and
 ## Ordered map
 
 [`buzztree.Map[K ~string, V any]`](buzztree/map.go) keeps string keys in byte order. It iterates in both directions, returns live views of a key range or prefix, finds entries by position, and clones in constant time. Its zero value is ready to use. The [`buzztree` guide](buzztree/README.md) says when another map is the better choice.
+
+## Interval map
+
+[`intervalmap`](intervalmap/README.md) maps ranges of keys to values, and the ranges can overlap. `Containing` loops over the ranges that contain a key, and `Overlapping` over those that overlap another range, both in order and without allocating. Ranges include their low end and not their high end.
+
+Keys are integers, floats, or strings. For IP addresses, [`gaissmai/interval`](https://github.com/gaissmai/interval) is a better fit.
 
 ## Ring buffers
 
@@ -255,19 +263,22 @@ go test -race ./...
 ```
 
 The comparison benchmarks live in a [separate module](benchmark/README.md). Run its tests and
-lint checks separately. With `golangci-lint` installed, check both modules:
+lint checks separately. With `golangci-lint` installed, check all three modules:
 
 ```sh
 golangci-lint run
 (cd benchmark && go test ./... && go test -race ./... && golangci-lint run)
+(cd benchmark/intervalmap && go test ./... && golangci-lint run)
 ```
+
+The third module, `benchmark/intervalmap`, needs Go 1.27.
 
 Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.bazel](MODULE.bazel)
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //buzztree/... //ring/... //set/... //snapmap/... //timerwheel/... \
-    //workq/... //xmaps/... //xslices/...
+bazelisk test //buffer/... //buzztree/... //intervalmap/... //ring/... //set/... //snapmap/... \
+    //timerwheel/... //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

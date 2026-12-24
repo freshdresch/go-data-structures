@@ -9,7 +9,11 @@ type loop[K cmp.Ordered, V comparable] struct {
 	yield   func(Range[K], V) bool
 }
 
-// visit calls the loop body with one range.
+func (m *Map[K, V]) newLoop(yield func(Range[K], V) bool) loop[K, V] {
+	return loop[K, V]{source: m, changes: m.changes, yield: yield}
+}
+
+// visit panics if the map changed and the loop goes on.
 func (l *loop[K, V]) visit(item *entry[K, V]) bool {
 	if !l.yield(Range[K]{Low: item.low, High: item.high}, item.value) {
 		return false

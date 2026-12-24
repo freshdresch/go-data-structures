@@ -93,7 +93,7 @@ last 3000 4000
 
 ### Received data
 
-These are the steps of a TCP or QUIC receiver. Each takes logarithmic time in the number of ranges, and none loops over the whole map.
+These are the steps of a TCP or QUIC receiver. Each takes logarithmic time in the number of ranges, plus the time to remove the ranges that a `Delete` covers. None loops over the whole map.
 
 ```go
 package main
@@ -149,33 +149,26 @@ Use `rangemap` when a later range replaces an earlier one, and the keys are inte
 
 A range that is cut keeps its value in both parts, so a value must not depend on where its range starts.
 
-- **Extents:** store the physical position minus the logical one, not the physical start. Extents that are next to each other in both then also become one range.
-- **Buffers:** store a pointer to a struct with the buffer and the key of its first byte. Different pointers never become one range.
-- **Keeping the first value instead of the last one:** collect the `Gaps` between the bounds of the new range, and then set only those.
+- For extents, store the physical position minus the logical one. For buffers, store a pointer to a struct with the buffer and the key of its first byte.
+- To keep the first value of a key, collect the `Gaps` of the new range, and then set only those.
+- `Set` and `Delete` do not report what they replace. If the program has to release it, loop over `Overlapping` with the same bounds first, and cut the results to them.
+- Values are compared with `==`. If the value type is or contains an interface, `Set` panics when it compares two values that cannot be compared, such as slices. Use pointers for them.
 
-`Set` and `Delete` do not report what they replace. If the program has to release it, such as the blocks of an extent, loop over `Overlapping` with the same bounds first, and cut the results with `max` and `min`.
-
-Values are compared with `==`. For values that cannot be compared, such as slices, use pointers. A value type that is or contains an interface compiles, but `Set` panics when it compares two values that cannot be compared.
+The [package comment](doc.go) has the details of this and the next two sections, and the [examples](example_test.go) show reassembly and how to release what a `Set` replaces.
 
 ## Data from another computer
 
-- `Set` does nothing if `low == high`, and otherwise panics unless `low < high`. Check bounds from outside the program first. An offset plus a length can wrap to a smaller number.
-- A peer that sends every second key creates a range for each one. Check `Len` and limit it.
-- If a reassembler deletes the keys that it delivered, `Gaps` returns them again when they arrive late. First drop new data that ends at or before the first key that is not delivered yet, and raise the low bound of other data to that key.
-- Convert sequence numbers that wrap to numbers that do not, such as offsets from the start of the stream.
+- `Set` does nothing if `low == high`, and otherwise panics unless `low < high`. An offset plus a length can wrap to a smaller number, so check bounds from outside the program first.
+- A peer can create a range for every second key, so check `Len` and limit it.
+- If a reassembler deletes the keys that it delivered, it must drop or cut late data first. Otherwise `Gaps` returns delivered keys again.
+- Convert sequence numbers that wrap to numbers that do not.
 
 ## Ends of ranges
 
-To include the last key, use an end that is one past it.
+To include the last key, use an end that is one past it: `last + 1` for integers, in a type that can hold it, `last + "\x00"` for strings, and `math.Nextafter` or `math.Nextafter32` toward positive infinity for floats.
 
-| Keys | End of a range that includes `last` |
-|---|---|
-| Integers | `last + 1`, in a type that can hold it |
-| Strings | `last + "\x00"` |
-| Floats | `math.Nextafter(last, math.Inf(1))`, or `math.Nextafter32(last, float32(math.Inf(1)))` for `float32` |
-
-- The largest value of an integer type and positive infinity cannot be inside a range. Strings have no largest value. The first range from `Backward` has the highest end in the map.
-- Times can be `int64` keys from `UnixNano`, which covers the years 1678 to 2262. Outside of them, also for the zero `time.Time`, the result is meaningless and there is no error.
+- The largest value of an integer type and positive infinity cannot be inside a range, and strings have no largest value. The first range from `Backward` has the highest end in the map.
+- Times can be `int64` keys from `UnixNano` only for the years 1678 to 2262. Outside of them there is no error.
 
 ## What to know
 
@@ -199,6 +192,7 @@ Most writes change one leaf. A write that covers more removes the ranges of one 
 ## Measurements
 
 - Machine: an Apple M3 Pro and Go 1.27.5, on one core. Linux is not measured.
+- The times were measured before the map used removed nodes again. A comparison of 9 loads before and after that change showed differences of at most 11%.
 - Each time is the median of 5 rounds, unless its table says otherwise. Other programs ran during many of them, so treat differences under about 20% as ties.
 - Keys and values are `int64`, and values are random from 1 to 1,000.
 - "Sorted slice" is a slice of ranges with binary search. "Scanned slice" is searched from the start and holds only keys, as in [`golang.org/x/net/quic`](https://go.googlesource.com/net/+/master/quic/rangeset.go). `regiontree` is from `axisds` v3 at commit `54e03a7b4b4a`.

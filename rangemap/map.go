@@ -61,9 +61,9 @@ func (m *Map[K, V]) Set(low, high K, value V) {
 		m.root = new(node[K, V])
 	}
 
-	var way path[K, V]
-	way.descend(m.root, low, endsAtOrAfter)
-	ranges := way.leaf.ranges
+	var path leafPath[K, V]
+	path.descend(m.root, low, endsAtOrAfter)
+	ranges := path.leaf.ranges
 	start := searchRanges(ranges, low, endsAtOrAfter)
 	if start < len(ranges) {
 		first := &ranges[start]
@@ -73,11 +73,11 @@ func (m *Map[K, V]) Set(low, high K, value V) {
 	}
 
 	// If the next leaf starts at high, its first range can become one with the new range.
-	oneLeafIsEnough := way.isLast ||
+	oneLeafIsEnough := path.isLast ||
 		ranges[len(ranges)-1].high > high ||
-		way.nextLeafLow() > high
+		path.nextLeafLow() > high
 	if !oneLeafIsEnough {
-		m.setAcrossLeaves(&way, low, high, value)
+		m.setAcrossLeaves(&path, low, high, value)
 		return
 	}
 
@@ -86,19 +86,19 @@ func (m *Map[K, V]) Set(low, high K, value V) {
 		high = ranges[stop].high
 		stop++
 	}
-	m.replace(&way, start, stop, low, high, &value)
+	m.replace(&path, start, stop, low, high, &value)
 }
 
 // setAcrossLeaves expects that low is already the final one.
-func (m *Map[K, V]) setAcrossLeaves(way *path[K, V], low, high K, value V) {
+func (m *Map[K, V]) setAcrossLeaves(path *leafPath[K, V], low, high K, value V) {
 	// This comparison can panic, so it comes before the first change.
-	behind := m.firstEndingAfter(high)
-	if behind != nil && behind.continues(high, value) {
-		high = behind.high
+	next := m.firstEndingAfter(high)
+	if next != nil && next.continues(high, value) {
+		high = next.high
 	}
 
-	start, stop := m.clearToLastLeaf(way, low, high)
-	m.replace(way, start, stop, low, high, &value)
+	start, stop := m.clearToLastLeaf(path, low, high)
+	m.replace(path, start, stop, low, high, &value)
 }
 
 // Delete removes every key from low up to high. Ranges that reach out of these bounds keep the
@@ -112,21 +112,21 @@ func (m *Map[K, V]) Delete(low, high K) {
 		return
 	}
 
-	var way path[K, V]
-	start, stop := m.clearToLastLeaf(&way, low, high)
-	m.replace(&way, start, stop, low, high, nil)
+	var path leafPath[K, V]
+	start, stop := m.clearToLastLeaf(&path, low, high)
+	m.replace(&path, start, stop, low, high, nil)
 }
 
 // clearToLastLeaf removes keys from low up to high, one leaf at a time, until all others of them
-// are in one leaf. It sets way to that leaf, and returns where their ranges start and stop in it.
-func (m *Map[K, V]) clearToLastLeaf(way *path[K, V], low, high K) (start, stop int) {
+// are in one leaf. It sets path to that leaf, and returns where their ranges start and stop in it.
+func (m *Map[K, V]) clearToLastLeaf(path *leafPath[K, V], low, high K) (start, stop int) {
 	for {
-		way.descend(m.root, low, endsAfter)
-		leaf := way.leaf
+		path.descend(m.root, low, endsAfter)
+		leaf := path.leaf
 		start = searchRanges(leaf.ranges, low, endsAfter)
-		isLastToClear := way.isLast ||
+		isLastToClear := path.isLast ||
 			leaf.ranges[len(leaf.ranges)-1].high >= high ||
-			way.nextLeafLow() >= high
+			path.nextLeafLow() >= high
 		if isLastToClear {
 			return start, skipEnded(leaf.ranges, start, high)
 		}
@@ -139,16 +139,16 @@ func (m *Map[K, V]) clearToLastLeaf(way *path[K, V], low, high K) (start, stop i
 		clear(leaf.ranges[start:])
 		leaf.ranges = leaf.ranges[:start]
 		m.size -= countBefore - start
-		m.repair(way, countBefore, false)
+		m.repair(path, countBefore, false)
 	}
 }
 
-// replace puts up to three ranges in place of those from start up to stop in the leaf of way: the
+// replace puts up to three ranges in place of those from start up to stop in the leaf of path: the
 // part before low, the new range if value is not nil, and the part from high on.
-func (m *Map[K, V]) replace(way *path[K, V], start, stop int, low, high K, value *V) {
-	leaf := way.leaf
+func (m *Map[K, V]) replace(path *leafPath[K, V], start, stop int, low, high K, value *V) {
+	leaf := path.leaf
 	countBefore := len(leaf.ranges)
-	fillLeft := way.isLast && stop == countBefore
+	fillLeft := path.isLast && stop == countBefore
 
 	var parts [3]entry[K, V]
 	count := 0
@@ -171,22 +171,23 @@ func (m *Map[K, V]) replace(way *path[K, V], start, stop int, low, high K, value
 	// A leaf that keeps its number of ranges needs no repair, as when data arrives in order.
 	if count == stop-start {
 		copy(leaf.ranges[start:], parts[:count])
-		way.storeEnds()
+		path.storeEnds()
 		return
 	}
 	leaf.replaceRanges(start, stop, parts[:count])
 	m.size += len(leaf.ranges) - countBefore
-	m.repair(way, countBefore, fillLeft)
+	m.repair(path, countBefore, fillLeft)
 }
 
-// repair splits and combines nodes on the way from a changed leaf to the root, and stores the ends
+// repair splits and combines nodes on the path from a changed leaf to the root, and stores the ends
 // of their children again. fillLeft makes a leaf that splits leave its left half full.
-func (m *Map[K, V]) repair(way *path[K, V], countBefore int, fillLeft bool) {
-	// A new last leaf is small but lost nothing, and then no inner node is small either.
-	canCombine := way.leaf.count() < countBefore
-	for level := way.depth - 1; level >= 0; level-- {
-		current := way.steps[level]
-		current.parent.repairChild(current.index, canCombine, fillLeft, &m.spare)
+func (m *Map[K, V]) repair(path *leafPath[K, V], countBefore int, fillLeft bool) {
+	// Only a leaf that lost ranges is combined. Otherwise a new last leaf would undo the uneven
+	// split.
+	canCombine := path.leaf.count() < countBefore
+	for level := path.depth - 1; level >= 0; level-- {
+		step := path.steps[level]
+		step.parent.repairChild(step.index, canCombine, fillLeft, &m.spare)
 		fillLeft = false
 	}
 
@@ -246,8 +247,8 @@ func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 		if m.root == nil {
 			return
 		}
-		current := loop[K, V]{source: m, changes: m.changes, yield: yield}
-		current.all(m.root)
+		run := m.newLoop(yield)
+		run.all(m.root)
 	}
 }
 
@@ -258,8 +259,8 @@ func (m *Map[K, V]) Backward() iter.Seq2[Range[K], V] {
 		if m.root == nil {
 			return
 		}
-		current := loop[K, V]{source: m, changes: m.changes, yield: yield}
-		current.backward(m.root)
+		run := m.newLoop(yield)
+		run.backward(m.root)
 	}
 }
 
@@ -275,8 +276,8 @@ func (m *Map[K, V]) Overlapping(low, high K) iter.Seq2[Range[K], V] {
 		if m.root == nil {
 			return
 		}
-		current := loop[K, V]{source: m, changes: m.changes, yield: yield}
-		current.overlapping(m.root, low, high)
+		run := m.newLoop(yield)
+		run.overlapping(m.root, low, high)
 	}
 }
 

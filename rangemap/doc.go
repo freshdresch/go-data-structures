@@ -12,11 +12,14 @@
 //   - For floats, use [math.Nextafter] or [math.Nextafter32] toward positive infinity.
 //
 // The largest value of an integer type and positive infinity cannot be inside a range, and
-// strings have no largest value. Two ranges touch only if the end of one equals the start of the
-// other.
+// strings have no largest value. The first range from [Map.Backward] has the highest end in the
+// map. Two ranges touch only if the end of one equals the start of the other.
 //
-// Times can be int64 keys from [time.Time.UnixNano], which covers the years 1678 to 2262. Convert
-// sequence numbers that wrap to numbers that do not, such as offsets from the start of a stream.
+// Times can be int64 keys from [time.Time.UnixNano], which covers the years 1678 to 2262. Outside
+// of them, also for the zero [time.Time], the result is meaningless and there is no error.
+//
+// Convert sequence numbers that wrap to numbers that do not, such as offsets from the start of a
+// stream.
 //
 // # Values must be true for every key
 //

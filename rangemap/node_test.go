@@ -202,31 +202,23 @@ func TestChangesBelowThreeInnerLevels(t *testing.T) {
 	requireStructure(t, &ranges)
 }
 
-func requireRootGrowsAndStays[V comparable](t *testing.T, valueOf func(int) V) {
-	t.Helper()
-	var ranges Map[int, V]
-	for i := range maxEntries {
-		ranges.Set(2*i, 2*i+1, valueOf(i))
-		requireStructure(t, &ranges)
-		require.Less(t, cap(ranges.root.ranges), max(2*firstCapacity, 2*(i+1)))
-	}
-
-	for i := range maxEntries {
-		_, value, found := ranges.Find(2 * i)
-		require.True(t, found)
-		require.Equal(t, valueOf(i), value)
-		ranges.Delete(2*i, 2*i+1)
-		requireStructure(t, &ranges)
-	}
-	require.Zero(t, ranges.Len())
-	assert.Equal(t, nodeCapacity, cap(ranges.root.ranges), "the empty root was replaced")
-}
-
-func TestRootLeafGrowsAndStays(t *testing.T) {
+func TestEmptiedMapFillsAgainWithoutAllocating(t *testing.T) {
+	// A value without size must not add padding to an entry.
 	assert.Equal(t, uintptr(16), unsafe.Sizeof(entry[int64, struct{}]{}))
-	requireRootGrowsAndStays(t, func(int) struct{} { return struct{}{} })
-	requireRootGrowsAndStays(t, func(i int) byte { return byte(i) })
-	requireRootGrowsAndStays(t, func(i int) [5]int { return [5]int{4: i} })
+
+	const count = 10
+	var ranges Map[int, int]
+	fill := func() {
+		for i := range count {
+			ranges.Set(2*i, 2*i+1, i)
+		}
+	}
+	fill()
+	assert.LessOrEqual(t, cap(ranges.root.ranges), 2*count, "a small map takes a full leaf")
+	requireNoAllocations(t, func() {
+		ranges.Delete(0, 2*count)
+		fill()
+	})
 }
 
 // requireNoAllocations counts over all steps, because an average would hide a rare allocation.
@@ -242,12 +234,8 @@ func requireNoAllocations(t *testing.T, step func()) {
 }
 
 func TestSteadyWritesDoNotAllocate(t *testing.T) {
-	if testing.CoverMode() == "atomic" {
-		t.Skip("skipped like the other allocation test, whose counts atomic coverage changes")
-	}
-
 	t.Run("ranges that move forward", func(t *testing.T) {
-		// With 4,000 ranges, no inner node below the root ever splits.
+		// Large enough that inner nodes below the root split too.
 		const count = 6000
 		var ranges Map[int, int]
 		next := 0

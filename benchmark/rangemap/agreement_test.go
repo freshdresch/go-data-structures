@@ -41,11 +41,7 @@ func TestWindowsSpanAboutTenRanges(t *testing.T) {
 
 // checkAgainstArray compares a map with an array that holds the value of every key, or 0. Narrow
 // writes, deletes, and a few wide ones change both.
-func checkAgainstArray(
-	t *testing.T,
-	ranges rangeMap,
-	values int64,
-) {
+func checkAgainstArray(t *testing.T, ranges rangeMap, values int64) {
 	t.Helper()
 	random := rand.New(rand.NewPCG(1, uint64(values)))
 	var model [checkedKeys]int64
@@ -85,10 +81,7 @@ func checkAgainstArray(
 }
 
 // countRanges counts the runs of equal values that have a key in the bounds, and adds them up.
-func countRanges(
-	model []int64,
-	low, high int64,
-) (count int, sum int64) {
+func countRanges(model []int64, low, high int64) (count int, sum int64) {
 	for key := low; key < high; key++ {
 		startsRange := key == low || model[key] != model[key-1]
 		if model[key] != 0 && startsRange {
@@ -135,11 +128,7 @@ func checkSegments(t *testing.T, set segmentSet) {
 }
 
 // assertHolds checks the ranges of a set whose count is already known to be right.
-func assertHolds(
-	t *testing.T,
-	set segmentSet,
-	want []span,
-) {
+func assertHolds(t *testing.T, set segmentSet, want []span) {
 	t.Helper()
 	if scanned, ok := set.(*scanSet); ok {
 		assert.True(t, slices.Equal(want, scanned.spans), "want %v, got %v", want, scanned.spans)

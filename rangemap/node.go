@@ -106,20 +106,22 @@ func (n *node[K, V]) count() int {
 	return len(n.children)
 }
 
-// target says how a search treats a range that ends exactly at the key.
-type target bool
+// endRule says how a search treats a range that ends exactly at the key.
+type endRule bool
 
 const (
-	endsAfter     target = false
-	endsAtOrAfter target = true
+	endsAfter     endRule = false
+	endsAtOrAfter endRule = true
 )
 
-// searchRanges returns the index of the first range that ends where wanted says, or len(ranges).
-func searchRanges[K cmp.Ordered, V comparable](ranges []entry[K, V], key K, wanted target) int {
+// slices.BinarySearchFunc in place of these two loops made Find and Set at least 25% slower.
+
+// searchRanges returns the index of the first range that ends where rule says, or len(ranges).
+func searchRanges[K cmp.Ordered, V comparable](ranges []entry[K, V], key K, rule endRule) int {
 	start, stop := 0, len(ranges)
 	for start < stop {
 		middle := int(uint(start+stop) / 2)
-		if isWanted(ranges[middle].high, key, wanted) {
+		if isWanted(ranges[middle].high, key, rule) {
 			stop = middle
 		} else {
 			start = middle + 1
@@ -129,11 +131,11 @@ func searchRanges[K cmp.Ordered, V comparable](ranges []entry[K, V], key K, want
 }
 
 // searchEnds is searchRanges for the children of an inner node.
-func searchEnds[K cmp.Ordered](ends []K, key K, wanted target) int {
+func searchEnds[K cmp.Ordered](ends []K, key K, rule endRule) int {
 	start, stop := 0, len(ends)
 	for start < stop {
 		middle := int(uint(start+stop) / 2)
-		if isWanted(ends[middle], key, wanted) {
+		if isWanted(ends[middle], key, rule) {
 			stop = middle
 		} else {
 			start = middle + 1
@@ -142,8 +144,8 @@ func searchEnds[K cmp.Ordered](ends []K, key K, wanted target) int {
 	return start
 }
 
-func isWanted[K cmp.Ordered](end, key K, wanted target) bool {
-	if wanted == endsAtOrAfter {
+func isWanted[K cmp.Ordered](end, key K, rule endRule) bool {
+	if rule == endsAtOrAfter {
 		return end >= key
 	}
 	return end > key
@@ -158,13 +160,10 @@ func skipEnded[K cmp.Ordered, V comparable](ranges []entry[K, V], start int, key
 	return start
 }
 
-// path leads from the root to a leaf.
-type path[K cmp.Ordered, V comparable] struct {
-	steps [maxInnerDepth]step[K, V]
-	depth int
-	leaf  *node[K, V]
-
-	// isLast says that leaf is the last leaf of the tree.
+type leafPath[K cmp.Ordered, V comparable] struct {
+	steps  [maxInnerDepth]step[K, V]
+	depth  int
+	leaf   *node[K, V]
 	isLast bool
 }
 
@@ -173,15 +172,15 @@ type step[K cmp.Ordered, V comparable] struct {
 	index  int
 }
 
-// descend sets p to the leaf with the first range that ends where wanted says, or to the last leaf
+// descend sets p to the leaf with the first range that ends where rule says, or to the last leaf
 // if there is none.
-func (p *path[K, V]) descend(root *node[K, V], key K, wanted target) {
+func (p *leafPath[K, V]) descend(root *node[K, V], key K, rule endRule) {
 	p.depth = 0
 	p.isLast = true
 	current := root
 	for !current.isLeaf() {
 		last := len(current.children) - 1
-		index := min(searchEnds(current.ends, key, wanted), last)
+		index := min(searchEnds(current.ends, key, rule), last)
 		if index < last {
 			p.isLast = false
 		}
@@ -194,7 +193,7 @@ func (p *path[K, V]) descend(root *node[K, V], key K, wanted target) {
 
 // nextLeafLow returns where the first range of the next leaf starts. p must not lead to the last
 // leaf.
-func (p *path[K, V]) nextLeafLow() K {
+func (p *leafPath[K, V]) nextLeafLow() K {
 	level := p.depth - 1
 	for p.steps[level].index == len(p.steps[level].parent.children)-1 {
 		level--
@@ -206,8 +205,7 @@ func (p *path[K, V]) nextLeafLow() K {
 	return next.ranges[0].low
 }
 
-// storeEnds stores the end of each node of p in its parent again.
-func (p *path[K, V]) storeEnds() {
+func (p *leafPath[K, V]) storeEnds() {
 	for level := p.depth - 1; level >= 0; level-- {
 		p.steps[level].parent.storeEnd(p.steps[level].index)
 	}

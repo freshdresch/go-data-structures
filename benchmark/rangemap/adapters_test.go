@@ -120,7 +120,7 @@ func (m *regionMap) Overlapping(low, high int64) (count int, sum int64) {
 	return count, sum
 }
 
-// Len visits every range.
+// Len visits every range, because regiontree keeps no count of them.
 func (m *regionMap) Len() int {
 	count := 0
 	for range m.tree.All() {

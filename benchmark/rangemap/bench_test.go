@@ -49,13 +49,7 @@ func BenchmarkOverwrite(b *testing.B) {
 	}
 }
 
-func benchmarkOverwrite(
-	b *testing.B,
-	name string,
-	impl implementation,
-	size int,
-	values int64,
-) {
+func benchmarkOverwrite(b *testing.B, name string, impl implementation, size int, values int64) {
 	kept := keptMapFor("overwrite/"+name, impl, size, values)
 	writes := make([]entry, bufferSize)
 	kept.writes.fill(writes)
@@ -124,11 +118,7 @@ func BenchmarkOverlapping(b *testing.B) {
 }
 
 // averageVisited returns how many ranges a loop over one of the windows visits on average.
-func averageVisited(
-	ranges rangeMap,
-	lows []int64,
-	width int64,
-) float64 {
+func averageVisited(ranges rangeMap, lows []int64, width int64) float64 {
 	total := 0
 	for _, low := range lows {
 		count, _ := ranges.Overlapping(low, low+width)
@@ -167,12 +157,7 @@ var (
 	largeMapName string
 )
 
-func keptMapFor(
-	name string,
-	impl implementation,
-	size int,
-	values int64,
-) *keptMap {
+func keptMapFor(name string, impl implementation, size int, values int64) *keptMap {
 	if name != largeMapName {
 		dropLargeMap()
 	}
@@ -239,11 +224,7 @@ func segmentImplementations() []segmentImplementation {
 	})
 }
 
-func benchmarkSegments(
-	b *testing.B,
-	set segmentSet,
-	source *arrivalSource,
-) {
+func benchmarkSegments(b *testing.B, set segmentSet, source *arrivalSource) {
 	incoming := receiver{set: set}
 	// Twice the lag brings the set to the state that it then stays in.
 	for range 2 * source.lag {

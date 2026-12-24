@@ -104,7 +104,7 @@ func requireMapStructure(t *testing.T, ranges *Map[string, *int]) subtree {
 }
 
 func testKey(position int) string {
-	return fmt.Sprintf("%08d", position)
+	return fmt.Sprintf("%04d", position)
 }
 
 func TestStructureAfterRandomChanges(t *testing.T) {

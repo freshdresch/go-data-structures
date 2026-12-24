@@ -124,7 +124,8 @@ func (m *Map[K, V]) Len() int {
 }
 
 // All returns an iterator over all ranges and their values, ordered by Low and then by High. The
-// loop panics after an insertion or deletion. See "Changes during a loop" in the package comment.
+// loop panics if it goes on after an insertion or deletion. See "Changes during a loop" in the
+// package comment.
 func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if m.root == nil {
@@ -136,8 +137,8 @@ func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 }
 
 // Containing returns an iterator over the ranges that contain key and their values, ordered by
-// Low and then by High. There are none for a NaN. The loop panics after an insertion or deletion.
-// See "Changes during a loop" in the package comment.
+// Low and then by High. There are none for a NaN. The loop panics if it goes on after an insertion
+// or deletion. See "Changes during a loop" in the package comment.
 func (m *Map[K, V]) Containing(key K) iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if m.root == nil {
@@ -150,7 +151,8 @@ func (m *Map[K, V]) Containing(key K) iter.Seq2[Range[K], V] {
 
 // Overlapping returns an iterator over the ranges that share a key with the range from low up to
 // high, and their values, ordered by Low and then by High. There are none unless low < high. The
-// loop panics after an insertion or deletion. See "Changes during a loop" in the package comment.
+// loop panics if it goes on after an insertion or deletion. See "Changes during a loop" in the
+// package comment.
 func (m *Map[K, V]) Overlapping(low, high K) iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if !isRange(low, high) {

@@ -38,23 +38,23 @@ func largestHigh(spans []Range[string]) string {
 	return largest
 }
 
-// requireStructure checks n and every node below it, and returns what the leaves hold.
-func requireStructure(t *testing.T, n *node[string, *int], isRoot, isLast bool) subtree {
+// requireStructure checks current and every node below it, and returns what the leaves hold.
+func requireStructure(t *testing.T, current *node[string, *int], isRoot, isLast bool) subtree {
 	t.Helper()
-	requireUnusedZero(t, n.lows[n.count:])
-	requireUnusedZero(t, n.highs[n.count:])
+	requireUnusedZero(t, current.lows[current.count:])
+	requireUnusedZero(t, current.highs[current.count:])
 	leaves := subtree{keys: make(map[*byte]bool)}
-	if n.isLeaf() {
+	if current.isLeaf() {
 		smallest := minEntries
 		if isLast {
 			smallest = 1
 		}
-		require.GreaterOrEqual(t, n.count, smallest)
-		requireUnusedZero(t, n.values[n.count:])
-		for i := range n.count {
-			leaves.spans = append(leaves.spans, Range[string]{Low: n.lows[i], High: n.highs[i]})
-			leaves.keys[unsafe.StringData(n.lows[i])] = true
-			leaves.keys[unsafe.StringData(n.highs[i])] = true
+		require.GreaterOrEqual(t, current.count, smallest)
+		requireUnusedZero(t, current.values[current.count:])
+		for i := range current.count {
+			leaves.spans = append(leaves.spans, Range[string]{Low: current.lows[i], High: current.highs[i]})
+			leaves.keys[unsafe.StringData(current.lows[i])] = true
+			leaves.keys[unsafe.StringData(current.highs[i])] = true
 		}
 		return leaves
 	}
@@ -63,19 +63,20 @@ func requireStructure(t *testing.T, n *node[string, *int], isRoot, isLast bool) 
 	if isRoot {
 		smallest = 2
 	}
-	require.GreaterOrEqual(t, n.count, smallest)
-	requireUnusedZero(t, n.inner.children[n.count:])
-	requireUnusedZero(t, n.inner.firstHighs[n.count:])
-	for i := range n.count {
-		below := requireStructure(t, n.inner.children[i], false, isLast && i == n.count-1)
+	require.GreaterOrEqual(t, current.count, smallest)
+	requireUnusedZero(t, current.inner.children[current.count:])
+	requireUnusedZero(t, current.inner.firstHighs[current.count:])
+	for i := range current.count {
+		below := requireStructure(t, current.inner.children[i], false, isLast && i == current.count-1)
 		if i > 0 {
 			require.Equal(t, leaves.height, below.height+1, "leaves at different depths")
 		}
 		leaves.height = below.height + 1
 
-		require.Equal(t, below.spans[0], Range[string]{Low: n.lows[i], High: n.inner.firstHighs[i]})
-		require.Equal(t, largestHigh(below.spans), n.highs[i])
-		for _, key := range []string{n.lows[i], n.highs[i], n.inner.firstHighs[i]} {
+		first := Range[string]{Low: current.lows[i], High: current.inner.firstHighs[i]}
+		require.Equal(t, below.spans[0], first)
+		require.Equal(t, largestHigh(below.spans), current.highs[i])
+		for _, key := range []string{current.lows[i], current.highs[i], current.inner.firstHighs[i]} {
 			require.True(t, below.keys[unsafe.StringData(key)], "key %q is not from a leaf", key)
 		}
 		leaves.spans = append(leaves.spans, below.spans...)
@@ -103,7 +104,7 @@ func requireMapStructure(t *testing.T, ranges *Map[string, *int]) subtree {
 }
 
 func testKey(position int) string {
-	return fmt.Sprintf("%04d", position)
+	return fmt.Sprintf("%08d", position)
 }
 
 func TestStructureAfterRandomChanges(t *testing.T) {
@@ -179,16 +180,16 @@ func TestOnlyLastLeafSplitsUnevenly(t *testing.T) {
 }
 
 // cutOff sets the pointers to all children that no matching range is stored under to nil.
-func cutOff(n *node[int, int], mustEnter func(low, high int) bool) {
-	if n.isLeaf() {
+func cutOff(current *node[int, int], mustEnter func(low, high int) bool) {
+	if current.isLeaf() {
 		return
 	}
-	for i := range n.count {
-		if !mustEnter(n.lows[i], n.highs[i]) {
-			n.inner.children[i] = nil
+	for i := range current.count {
+		if !mustEnter(current.lows[i], current.highs[i]) {
+			current.inner.children[i] = nil
 			continue
 		}
-		cutOff(n.inner.children[i], mustEnter)
+		cutOff(current.inner.children[i], mustEnter)
 	}
 }
 
@@ -244,35 +245,4 @@ func TestEvenDivisionStoresEqualHighAgain(t *testing.T) {
 		require.True(t, deleted)
 		requireMapStructure(t, &ranges)
 	}
-}
-
-func TestDeletedKeyIsNotKeptAlive(t *testing.T) {
-	longKey := func(position int) string {
-		return strings.Repeat("k", 100) + testKey(position)
-	}
-	var ranges Map[string, int]
-	set := func(low, high int) {
-		ranges.Set(longKey(low), longKey(high), 0)
-	}
-	for i := range maxEntries {
-		set(10*i, 10*i+1)
-	}
-	set(5, 6)
-	require.Equal(t, 2, ranges.root.count)
-
-	// Both ranges end at equal strings. The root keeps the one that it stored first. This setup
-	// follows the current rules for inserts and splits, and has to change with them.
-	set(149, 999)
-	set(1, 999)
-	stored := weak.Make(unsafe.StringData(ranges.root.highs[0]))
-	for i := range 14 {
-		set(21+i, 50)
-	}
-	require.Equal(t, 3, ranges.root.count, "the first leaf did not split")
-
-	_, deleted := ranges.Delete(longKey(149), longKey(999))
-	require.True(t, deleted)
-	runtime.GC()
-	assert.Nil(t, stored.Value())
-	runtime.KeepAlive(&ranges)
 }

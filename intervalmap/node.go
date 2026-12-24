@@ -105,9 +105,8 @@ func (n *node[K, V]) refreshLargest(index int) {
 	n.highs[index] = slices.Max(child.highs[:child.count])
 }
 
-// insert returns the place for the value of a range, and whether the range was there already. If
-// n had to split, insert also returns the new node to the right of n. isLast says that no other
-// node at this level is to the right of n.
+// insert returns the place for the value of a range. If n had to split, right is the new node to
+// the right of n. isLast says that no other node at this level is to the right of n.
 func (n *node[K, V]) insert(low, high K, isLast bool) (place *V, found bool, right *node[K, V]) {
 	if n.isLeaf() {
 		return n.insertInLeaf(low, high, isLast)

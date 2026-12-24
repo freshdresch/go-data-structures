@@ -114,7 +114,7 @@ To include the last key, use an end that is one past it. The bounds of a query n
 
 - `Set` panics unless `low < high`. Check bounds that come from outside the program first. `Get`, `Delete`, and `Overlapping` find nothing for such bounds, and `Containing` finds nothing for a NaN.
 - The map holds one value for each exact range. To keep several, use a value type that holds them, such as a slice.
-- A loop panics if it goes on after its body added or deleted a range. The body can replace the value of a range that is in the map, and it can change the map and then leave the loop.
+- A loop panics if it goes on after its body added or deleted a range, also in its last pass. The body can replace the value of a range that is in the map, and it can change the map and then leave the loop.
 - Several goroutines can read a map at once. If any goroutine changes it, which includes replacing a value, you must synchronize every access.
 - Do not copy a map after first use. `go vet` reports copies.
 - Use pointers for large values, because the map reserves room for up to 32 values at a time, and an insert moves some of them.
@@ -202,7 +202,7 @@ After many deletes, the nodes of `intervalmap` are partly empty, so it then uses
 ### What the comparison includes
 
 - Every query visits all of its results and adds up the values.
-- The queries of `intervalmap` allocate nothing. The others allocate 1 to 5 times for each query. For `gaissmai/interval`, that is 4 allocations with a `for range` loop over the results.
+- The queries of `intervalmap` allocate nothing. The others allocate 1 to 5 times for each query. For `gaissmai/interval`, that is 4 allocations with a `for range` loop over the results. For a point query of `zyedidia/generic` with string keys, one allocation comes from building the end of the range, `key + "\x00"`.
 - `rdleal/intervalst` takes a lock on every call, and the others do not.
 - `rdleal/intervalst` and `zyedidia/generic` return a new slice for each query. `intervalst` returns only the values, and the others also give the ranges.
 

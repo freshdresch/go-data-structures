@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"iter"
 	"math"
+	"math/rand/v2"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
+	"unsafe"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,6 +220,45 @@ func TestConcurrentLoops(t *testing.T) {
 		})
 	}
 	readers.Wait()
+}
+
+func TestDeletedKeysAreNotKeptAlive(t *testing.T) {
+	// Every call makes new bytes, so a weak pointer watches one bound of one range.
+	longKey := func(position int) string {
+		return fmt.Sprintf("%s%04d", strings.Repeat("k", 40), position)
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	var ranges intervalmap.Map[string, int]
+	stored := map[intervalmap.Range[int]][2]weak.Pointer[byte]{}
+	var deleted []weak.Pointer[byte]
+
+	toggle := func(span intervalmap.Range[int]) {
+		low, high := longKey(span.Low), longKey(span.High)
+		if watched, found := stored[span]; found {
+			ranges.Delete(low, high)
+			delete(stored, span)
+			deleted = append(deleted, watched[:]...)
+			return
+		}
+		ranges.Set(low, high, span.Low)
+		stored[span] = [2]weak.Pointer[byte]{
+			weak.Make(unsafe.StringData(low)),
+			weak.Make(unsafe.StringData(high)),
+		}
+	}
+
+	for step := range 6000 {
+		// With only four ends, many ranges end at equal strings.
+		toggle(intervalmap.Range[int]{Low: random.IntN(200), High: 200 + random.IntN(4)})
+		if step%25 == 0 {
+			runtime.GC()
+			for _, key := range deleted {
+				require.Nil(t, key.Value(), "a deleted key is kept alive")
+			}
+			deleted = deleted[:0]
+		}
+	}
+	require.Equal(t, len(stored), ranges.Len())
 }
 
 func TestLoopsDoNotAllocate(t *testing.T) {

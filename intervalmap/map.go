@@ -29,7 +29,7 @@ type Map[K cmp.Ordered, V any] struct {
 	root *node[K, V]
 	size int
 
-	// changes counts insertions and deletions, so that a loop notices one of each.
+	// changes only grows, so a loop also notices an insertion followed by a deletion.
 	changes uint64
 }
 
@@ -41,8 +41,8 @@ func isRange[K cmp.Ordered](low, high K) bool {
 // Set stores value for exactly the range from low up to high. If the range is already there, Set
 // replaces its value, keeps the old keys, and returns the old value and true.
 //
-// Set panics unless low < high. Check bounds that come from outside the program first, because an
-// empty range can be ordinary data there.
+// Set panics unless low < high. An empty range panics too, because no query could return it, so
+// its value would be lost without a sign.
 func (m *Map[K, V]) Set(low, high K, value V) (previous V, replaced bool) {
 	if !isRange(low, high) {
 		panic("intervalmap: low must be less than high")
@@ -124,7 +124,7 @@ func (m *Map[K, V]) Len() int {
 }
 
 // All returns an iterator over all ranges and their values, ordered by Low and then by High. The
-// loop panics if it goes on after its body added or deleted a range.
+// loop panics after an insertion or deletion. See "Changes during a loop" in the package comment.
 func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if m.root == nil {
@@ -136,8 +136,8 @@ func (m *Map[K, V]) All() iter.Seq2[Range[K], V] {
 }
 
 // Containing returns an iterator over the ranges that contain key and their values, ordered by
-// Low and then by High. There are none for a NaN. The loop panics if it goes on after its body
-// added or deleted a range.
+// Low and then by High. There are none for a NaN. The loop panics after an insertion or deletion.
+// See "Changes during a loop" in the package comment.
 func (m *Map[K, V]) Containing(key K) iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if m.root == nil {
@@ -150,7 +150,7 @@ func (m *Map[K, V]) Containing(key K) iter.Seq2[Range[K], V] {
 
 // Overlapping returns an iterator over the ranges that share a key with the range from low up to
 // high, and their values, ordered by Low and then by High. There are none unless low < high. The
-// loop panics if it goes on after its body added or deleted a range.
+// loop panics after an insertion or deletion. See "Changes during a loop" in the package comment.
 func (m *Map[K, V]) Overlapping(low, high K) iter.Seq2[Range[K], V] {
 	return func(yield func(Range[K], V) bool) {
 		if !isRange(low, high) {

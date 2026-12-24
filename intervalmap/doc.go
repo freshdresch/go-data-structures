@@ -38,8 +38,8 @@
 //
 // The body of a loop over a Map can replace the value of a range that is in the Map, and a loop
 // that has not reached the range yet returns the new value. The body must not add or delete a
-// range, unless it then leaves the loop. Otherwise the loop panics when it goes on. To delete
-// what a loop finds, collect the ranges first:
+// range, unless it then leaves the loop. Otherwise the loop panics when it goes on, also if the
+// body made that change in its last pass. To delete what a loop finds, collect the ranges first:
 //
 //	var canceled []intervalmap.Range[int64]
 //	for span := range bookings.Overlapping(closedFrom, closedUntil) {

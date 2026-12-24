@@ -228,8 +228,8 @@ scripts/crossbeam-bench.sh [-rounds N] [-seed N] [-timeout S]
 ```
 
 The script needs `git`, `go`, `benchstat`, `cargo`, `rustc`, and `rustup`. On Linux it also needs
-`lscpu` and `taskset`. It needs Go 1.25.5 or newer, because it sets `GOTOOLCHAIN=local` and
-`benchmark/go.mod` says `go 1.25.5`. On Linux, the Go race tests need cgo and a C compiler such
+`lscpu` and `taskset`. It needs Go 1.27.0 or newer, because it sets `GOTOOLCHAIN=local` and
+`benchmark/go.mod` says `go 1.27.0`. On Linux, the Go race tests need cgo and a C compiler such
 as gcc, and `CGO_ENABLED` must not be 0. (Since Go 1.20 the race detector on macOS does not need
 cgo.) Install `benchstat` as the quick bench above describes. The script stops unless `rustc -V`
 in `benchmark/crossbeam/` prints 1.99.1, and rustup selects that version from

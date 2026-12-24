@@ -1,7 +1,8 @@
 # Go data structures
 
-Generic data structures and collection helpers for Go: fixed-capacity buffers, concurrent ring
-queues, map-backed sets, and functions that complement the standard `maps` and `slices` packages.
+Generic data structures and collection helpers for Go: fixed-capacity buffers, an ordered map for
+string keys (`buzztree`), concurrent ring queues, map-backed sets, and functions that complement the
+standard `maps` and `slices` packages.
 Import the packages you need. There is no Go package at the module root.
 
 ## Packages
@@ -9,6 +10,7 @@ Import the packages you need. There is no Go package at the module root.
 | Package | Use it for |
 |---|---|
 | [`buffer`](buffer/README.md) | Reuse fixed-capacity storage and consume elements from either end. |
+| [`buzztree`](buzztree/README.md) | Keep string keys in order, with range, prefix, and position lookups. |
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
@@ -29,8 +31,9 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or `xslices` for
-another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
+Replace `set` with `buffer`, `buzztree`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or
+`xslices` for another package. Import paths share the prefix
+`github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -132,6 +135,10 @@ remain in the backing array.
 `Slice`, `Bytes`, and slices returned by `Grow` share the buffer's storage. Follow their documented
 lifetimes and aliasing restrictions. After `Put`, stop using both the buffer and any slices into it.
 
+## Ordered map
+
+[`buzztree.Map[K ~string, V any]`](buzztree/map.go) keeps string keys in byte order. It iterates in both directions, returns live views of a key range or prefix, finds entries by position, and clones in constant time. Its zero value is ready to use. The [`buzztree` guide](buzztree/README.md) says when another map is the better choice.
+
 ## Ring buffers
 
 The [ring buffers](ring/README.md) come in two packages with the same type names and methods.
@@ -216,6 +223,7 @@ Copies of elements are shallow throughout these packages.
 Coordinate concurrent access to buffers, sets, and the maps and slices passed to helper functions.
 `Pool.Get` and `Pool.Put` support concurrent callers, but an individual buffer still needs an owner
 or external synchronization. Do not copy a pool after first use.
+A `buzztree.Map` follows the rules of a Go map, and `Clone` counts as a write.
 
 Construct ring buffers before sharing them, and do not copy them after use. Synchronize handoffs of
 a serialized producer or consumer side. `Reset` requires exclusive access against all queue use.
@@ -242,7 +250,7 @@ Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
+bazelisk test //buffer/... //buzztree/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

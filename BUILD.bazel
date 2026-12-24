@@ -9,6 +9,7 @@ go_library(
     importpath = "github.com/freshdresch/go-data-structures",
     deps = [
         "//buffer",
+        "//buzztree",
         "//ring",
         "//ring/dpdk",
         "//ring/frontier",

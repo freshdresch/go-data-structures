@@ -182,8 +182,8 @@ func (m *Map[K, V]) replace(path *leafPath[K, V], start, stop int, low, high K, 
 // repair splits and combines nodes on the path from a changed leaf to the root, and stores the ends
 // of their children again. fillLeft makes a leaf that splits leave its left half full.
 func (m *Map[K, V]) repair(path *leafPath[K, V], countBefore int, fillLeft bool) {
-	// Only a leaf that lost ranges is combined. Otherwise a new last leaf would undo the uneven
-	// split.
+	// Nodes are combined only if the leaf lost ranges. Otherwise a new last leaf would undo the
+	// uneven split.
 	canCombine := path.leaf.count() < countBefore
 	for level := path.depth - 1; level >= 0; level-- {
 		step := path.steps[level]

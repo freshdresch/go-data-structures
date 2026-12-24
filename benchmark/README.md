@@ -17,6 +17,10 @@ Each report lists the results of one 10-round campaign, including xsync and Work
 queue. The [crossbeam comparison](crossbeam/README.md) runs the ring buffers in crossbeam's channel
 benchmark suite.
 
+## Range map
+
+The [`rangemap` benchmarks](rangemap) compare the package with `regiontree` from `axisds` and with slices of ranges. The [package README](../rangemap/README.md#measurements) has the results and the commands.
+
 ## Workq experiments
 
 The [lightweight-record batching report](workq/lightweight.md) compares workq with individual-record

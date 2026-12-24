@@ -1,7 +1,7 @@
 # Go data structures
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, concurrent ring
-queues, map-backed sets, and functions that complement the standard `maps` and `slices` packages.
+queues, map-backed sets, a map of ranges that never overlap, and functions that complement the standard `maps` and `slices` packages.
 Import the packages you need. There is no Go package at the module root.
 
 ## Packages
@@ -9,6 +9,7 @@ Import the packages you need. There is no Go package at the module root.
 | Package | Use it for |
 |---|---|
 | [`buffer`](buffer/README.md) | Reuse fixed-capacity storage and consume elements from either end. |
+| [`rangemap`](rangemap/README.md) | Give ranges of keys a value, overwrite parts of them, and list what is missing. |
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
@@ -29,8 +30,8 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or `xslices` for
-another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
+Replace `set` with `buffer`, `rangemap`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or
+`xslices` for another package. Import paths share the prefix `github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -131,6 +132,12 @@ remain in the backing array.
 
 `Slice`, `Bytes`, and slices returned by `Grow` share the buffer's storage. Follow their documented
 lifetimes and aliasing restrictions. After `Put`, stop using both the buffer and any slices into it.
+
+## Range map
+
+[`rangemap`](rangemap/README.md) maps ranges of keys to values, and every key has at most one value. `Set` overwrites whatever the new range covers and cuts ranges that reach out of it. Neighbors that touch and have equal values become one range. `Gaps` lists the parts of a range that have no value, such as data that has not arrived.
+
+Keys are integers, floats, or strings, and values must work with `==`.
 
 ## Ring buffers
 
@@ -242,7 +249,7 @@ Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
+bazelisk test //buffer/... //rangemap/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

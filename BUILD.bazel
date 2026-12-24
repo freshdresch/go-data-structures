@@ -14,6 +14,7 @@ go_library(
         "//ring/dpdk",
         "//ring/frontier",
         "//set",
+        "//snapmap",
         "//workq",
         "//workq/diagnostics",
         "//workq/durable",

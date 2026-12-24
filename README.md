@@ -1,9 +1,9 @@
 # Go data structures
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, an ordered map for
-string keys (`buzztree`), concurrent ring queues, map-backed sets, and functions that complement the
-standard `maps` and `slices` packages.
-Import the packages you need. There is no Go package at the module root.
+string keys (`buzztree`), concurrent ring queues, a concurrent ordered map (`snapmap`), map-backed
+sets, and functions that complement the standard `maps` and `slices` packages. Import the packages
+you need. There is no Go package at the module root.
 
 ## Packages
 
@@ -14,6 +14,7 @@ Import the packages you need. There is no Go package at the module root.
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
+| [`snapmap`](snapmap/README.md) | Share an ordered map between goroutines, with consistent scans and snapshots. |
 | [`workq`](workq/README.md) | Distribute work to many goroutines, with batching and waiting. |
 | [`workq/runner`](workq/runner/README.md) | Own workers, retries, shutdown, and terminal cleanup. |
 | [`xmaps`](xmaps/README.md) | Collect keys or values, invert a map, or merge maps into a new result. |
@@ -31,8 +32,8 @@ you want:
 go get github.com/freshdresch/go-data-structures/set
 ```
 
-Replace `set` with `buffer`, `buzztree`, `ring/dpdk`, `ring/frontier`, `workq`, `xmaps`, or
-`xslices` for another package. Import paths share the prefix
+Replace `set` with `buffer`, `buzztree`, `ring/dpdk`, `ring/frontier`, `snapmap`, `workq`, `xmaps`,
+or `xslices` for another package. Import paths share the prefix
 `github.com/freshdresch/go-data-structures/`.
 
 ## Example
@@ -196,6 +197,12 @@ Use `Contains` for membership, `IsSubset` and `IsSuperset` for containment, and 
 `All` and `ToSlice` have unspecified order. Sort a slice when order matters.
 Do not copy a set after first use, and do not modify it while iterating with `All`.
 
+## Concurrent ordered map
+
+[`Map[K cmp.Ordered, V any]`](snapmap/map.go) is an ordered map for many goroutines. Writes to different parts of the key space run in parallel, `Get` takes no lock, and scans and snapshots see the map as it was at one instant. Call `Close` on every snapshot.
+
+It is built for large maps with writers on several cores. With 1 million keys on 11 cores of an Apple M3 Pro, it finished 5.3 million `Set` and `Delete` calls per second, a quarter of which changed nothing, and a `tidwall/btree` behind a `sync.RWMutex` finished 1.0 million. On 1 core the locked B-tree is faster, at 0.8 µs for a call against 1.2 µs. The [`snapmap` guide](snapmap/README.md) says when to choose something else and lists all measurements.
+
 ## Map and slice helpers
 
 [`xmaps`](xmaps/maps.go) complements the standard `maps` package:
@@ -229,6 +236,8 @@ Construct ring buffers before sharing them, and do not copy them after use. Sync
 a serialized producer or consumer side. `Reset` requires exclusive access against all queue use.
 Values copied through a collection can still refer to shared objects that need synchronization.
 
+A `snapmap.Map` and its snapshots are safe for concurrent use. Do not copy a map after first use.
+
 ## Development and benchmarks
 
 From the repository root, run the library tests and race checks:
@@ -250,7 +259,8 @@ Bazel is optional. [.bazelversion](.bazelversion) pins Bazel 9.3.1, and [MODULE.
 selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
-bazelisk test //buffer/... //buzztree/... //ring/... //set/... //workq/... //xmaps/... //xslices/...
+bazelisk test //buffer/... //buzztree/... //ring/... //set/... //snapmap/... //workq/... \
+    //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

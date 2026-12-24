@@ -244,3 +244,12 @@ of at least 8 and AC power.
 Run it on an otherwise idle machine. One round took about 59 s on the development machine, so a
 20-round campaign takes about 20 minutes plus the build and tests. Results go to
 `~/crossbeam-compare/<timestamp>-<pid>/`.
+
+## Snapmap tests with small leaves
+
+`snapmap-small-leaves.sh` runs the [`snapmap`](../snapmap/README.md) tests against a temporary copy of the package with leaves of 4 entries and index nodes of 4 children. Its writers pause at random between the steps of a write. Splits, merges, and reads in the middle of a write are then far more common, which shows ordering bugs that a normal run often misses. The script passes its arguments to `go test` and does not change the working tree.
+
+```bash
+scripts/snapmap-small-leaves.sh
+scripts/snapmap-small-leaves.sh -race
+```

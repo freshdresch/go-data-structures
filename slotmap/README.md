@@ -136,7 +136,7 @@ The cause of these large differences is unknown, so compare the maps by the firs
 | 100,000 | 14 ns | 52 ns | 49 ns |
 | 1 million | 67 ns | 147 ns | 120 ns |
 
-Here, each insert follows a delete and takes its slot, which is still in the processor's cache. Another benchmark deletes 100,000 of 1 million entries and then inserts 100,000. There, a delete with an insert took 101 ns with `slotmap`, 150 ns with the Go map, and 130 ns with the Go map of pointers. These are the fastest of 25 rounds, because other programs disturbed them.
+Here, each insert follows a delete and takes its slot, which is still in the processor's cache. Another benchmark deletes 100,000 of 1 million entries and then inserts 100,000. There, a delete with an insert took 102 ns with `slotmap`, 150 ns with the Go map, and 130 ns with the Go map of pointers. These are the fastest of 25 rounds, because other programs disturbed them.
 
 ### Fill an empty map
 

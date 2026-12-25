@@ -176,21 +176,22 @@ func TestConstructorsRejectWindow(t *testing.T) {
 		start       time.Time
 		sliceLength time.Duration
 		sliceCount  int
+		want        string
 	}{
-		{"zero start", time.Time{}, time.Second, 1},
-		{"zero length", start, 0, 1},
-		{"negative length", start, -1, 1},
-		{"zero count", start, time.Second, 0},
-		{"negative count", start, time.Second, -1},
-		{"window too long", start, maxDuration/2 + 1, 2},
+		{"zero start", time.Time{}, time.Second, 1, "start must not be the zero time"},
+		{"zero length", start, 0, 1, "slice length must be positive"},
+		{"negative length", start, -1, 1, "slice length must be positive"},
+		{"zero count", start, time.Second, 0, "slice count must be positive"},
+		{"negative count", start, time.Second, -1, "slice count must be positive"},
+		{"window too long", start, maxDuration/2 + 1, 2, "window is too long for a time.Duration"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Panics(t, func() {
+			assert.PanicsWithValue(t, "windowstats: "+tc.want, func() {
 				windowstats.NewHistogram[int64](tc.start, tc.sliceLength, tc.sliceCount)
 			})
-			assert.Panics(t, func() {
+			assert.PanicsWithValue(t, "windowstats: "+tc.want, func() {
 				windowstats.NewCounter[int64](tc.start, tc.sliceLength, tc.sliceCount)
 			})
 		})
@@ -217,6 +218,17 @@ func TestZeroValuesPanic(t *testing.T) {
 		assert.Panics(t, func() { call(start) }, name)
 		assert.Panics(t, func() { call(time.Time{}) }, name)
 	}
+}
+
+func TestZeroTimePanics(t *testing.T) {
+	t.Parallel()
+	const want = "windowstats: now must not be the zero time"
+	histogram := windowstats.NewHistogram[int64](start, time.Second, 2)
+	counter := windowstats.NewCounter[int64](start, time.Second, 2)
+	assert.PanicsWithValue(t, want, func() { histogram.Record(time.Time{}, 1) })
+	assert.PanicsWithValue(t, want, func() { histogram.Count(time.Time{}) })
+	assert.PanicsWithValue(t, want, func() { counter.Add(time.Time{}, 1) })
+	assert.PanicsWithValue(t, want, func() { counter.Rate(time.Time{}) })
 }
 
 func TestSteadyLoadAndReadsDoNotAllocate(t *testing.T) {

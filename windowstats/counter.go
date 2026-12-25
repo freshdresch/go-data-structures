@@ -2,8 +2,8 @@ package windowstats
 
 import "time"
 
-// Counter keeps the sum of the amounts that were added in the last sliceCount × sliceLength. Create
-// it with [NewCounter], and do not copy it.
+// Counter keeps the sum of the amounts in a window of time. Create it with [NewCounter], and do not
+// copy it. The methods of a zero Counter panic.
 //
 // Several goroutines can call Sum, Rate, and Span at once. Add needs exclusive access.
 type Counter[V ~int64 | ~uint64] struct {
@@ -27,8 +27,8 @@ func NewCounter[V ~int64 | ~uint64](
 	}
 }
 
-// Add adds an amount, which can be negative, at the time now. A time in the future moves the window
-// there for good.
+// Add adds an amount, which can be negative if V is signed, at the time now. A time in the future
+// moves the window there for good.
 func (c *Counter[V]) Add(now time.Time, amount V) {
 	elapsed := c.window.elapsedAt(now)
 	if !c.window.isInNewestSlice(elapsed) {
@@ -49,8 +49,8 @@ func (c *Counter[V]) Sum(now time.Time) V {
 	})
 }
 
-// Rate returns the sum for each second of [Counter.Span], or 0 if the span is 0. It rests on little
-// time while the span is short.
+// Rate returns [Counter.Sum] for each second of [Counter.Span], or 0 if the span is 0. It rests on
+// little time while the span is short.
 func (c *Counter[V]) Rate(now time.Time) float64 {
 	return c.window.rateAt(now, float64(c.Sum(now)))
 }

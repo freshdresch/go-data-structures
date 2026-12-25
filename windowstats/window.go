@@ -13,16 +13,16 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
-// window maps times to a ring of slices, which are numbered from start. All times that its methods
-// take or return as a time.Duration are relative to start.
+// window maps times to a ring of slices, which are numbered from start. A parameter or result named
+// elapsed is the time since start.
 type window struct {
 	start       time.Time
 	sliceLength time.Duration
 	sliceCount  int
 
-	latest   time.Duration
-	newest   int64 // the number of the slice that holds latest
-	position int   // the place of that slice in the ring
+	latest   time.Duration // the time since start of the latest call that recorded something
+	newest   int64         // the number of the slice that holds latest
+	position int           // the place of that slice in the ring
 }
 
 func newWindow(start time.Time, sliceLength time.Duration, sliceCount int) window {
@@ -42,8 +42,19 @@ func newWindow(start time.Time, sliceLength time.Duration, sliceCount int) windo
 }
 
 // elapsedAt returns the latest time if now is earlier.
-func (w *window) elapsedAt(now time.Time) time.Duration {
-	return max(now.Sub(w.start), w.latest)
+func (w *window) elapsedAt(now time.Time) (elapsed time.Duration) {
+	elapsed = now.Sub(w.start)
+	if elapsed < w.latest {
+		requireTime(now)
+		return w.latest
+	}
+	return elapsed
+}
+
+func requireTime(now time.Time) {
+	if now.IsZero() {
+		panic("windowstats: now must not be the zero time")
+	}
 }
 
 // isInNewestSlice needs a time that is not before the latest one.
@@ -58,9 +69,14 @@ func (w *window) expiredBy(elapsed time.Duration) int {
 }
 
 func (w *window) moveTo(elapsed time.Duration) {
-	w.latest = elapsed
 	w.newest = int64(elapsed / w.sliceLength)
 	w.position = int(w.newest % int64(w.sliceCount))
+}
+
+// expiredAreFewer chooses the faster of two ways to leave out expired slices, which are to subtract
+// them from a total and to add up the others.
+func (w *window) expiredAreFewer(expired int) bool {
+	return expired <= w.sliceCount-expired
 }
 
 // positionFromOldest returns the place in the ring of the oldest slice for 0, and of the newest one
@@ -87,15 +103,14 @@ func (w *window) rateAt(now time.Time, amount float64) float64 {
 	return amount / span.Seconds()
 }
 
-// withoutExpired returns the part of total that belongs to slices that have not expired. It visits
-// the expired slices or the others, whichever are fewer.
+// withoutExpired returns the part of total that belongs to slices that have not expired.
 func withoutExpired[V ~int64 | ~uint64](
 	w *window,
 	expired int,
 	total V,
 	amountAt func(position int) V,
 ) V {
-	if expired <= w.sliceCount-expired {
+	if w.expiredAreFewer(expired) {
 		for index := range expired {
 			total -= amountAt(w.positionFromOldest(index))
 		}

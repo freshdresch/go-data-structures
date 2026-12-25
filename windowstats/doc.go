@@ -25,7 +25,8 @@
 // That clock can stop while the computer sleeps.
 //
 // Time only moves forward. A time before start, or before the latest one that was passed to Record
-// or Add, counts as that latest time. A value that arrives late therefore counts as new.
+// or Add, counts as that latest time. A value that arrives late therefore counts as new. The zero
+// [time.Time] is a mistake, and every method panics if it gets one.
 //
 // A time in the future that is passed to Record or Add moves the window there for good, and later
 // values count as recorded at that time until the clock reaches it. The only repair is to make a
@@ -49,7 +50,7 @@
 // a Histogram takes at most about 970 KB. Reads never allocate.
 //
 // Record and Add take constant time, except for the first call in a new slice, which removes what
-// has expired. A quantile takes the least time if the last Record was in the current slice.
-//
-// Every method of the zero Histogram and the zero Counter panics.
+// has expired. A quantile takes the least time if the last Record was in the current slice, and the
+// most if half of the slices have expired since. Both grow with the number of slices, so prefer
+// tens or hundreds of them to thousands.
 package windowstats

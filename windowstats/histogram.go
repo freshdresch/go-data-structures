@@ -23,8 +23,8 @@ type histogramSlice struct {
 	smallest, largest uint64 // MaxUint64 and 0 if there are no values, which min and max ignore
 }
 
-// Histogram keeps the distribution of the values that were recorded in the last sliceCount ×
-// sliceLength. Create it with [NewHistogram], and do not copy it.
+// Histogram keeps the distribution of the values in a window of time. Create it with
+// [NewHistogram], and do not copy it. The methods of a zero Histogram panic.
 //
 // Several goroutines can call Quantile, Count, CountRate, Sum, and Span at once. Record needs
 // exclusive access.
@@ -40,7 +40,7 @@ type Histogram[V ~int64 | ~uint64] struct {
 }
 
 // NewHistogram returns a histogram whose window is sliceCount × sliceLength long, such as a minute
-// for 60 slices of a second. The slices are counted from start, which is usually [time.Now].
+// for 60 slices of a second. The slices are counted from start, the time when recording begins.
 //
 // It panics if start is the zero time, if sliceLength or sliceCount is not positive, or if the
 // length of the window does not fit into a [time.Duration].
@@ -88,8 +88,9 @@ func (h *Histogram[V]) Record(now time.Time, value V) {
 // Quantile returns the value at rank ceil(quantile × count) in sorted order, or false if the window
 // has no values. It panics if quantile is NaN or not between 0 and 1.
 //
-// The first and the last rank give the exact smallest and largest value. Other results are at most
-// 1/64 away from the value at the rank, and exact below 64.
+// Quantiles 0 and 1 give the exact smallest and largest value. Other results differ from the value
+// at the rank by at most 1/64 of it, and are exact below 64. The product is a float64, so the rank
+// can be one off from a calculation by hand, such as 8 for 0.28 of 25 values.
 func (h *Histogram[V]) Quantile(now time.Time, quantile float64) (value V, ok bool) {
 	isFraction := quantile >= 0 && quantile <= 1
 	if !isFraction {
@@ -109,7 +110,13 @@ func (h *Histogram[V]) Quantile(now time.Time, quantile float64) (value V, ok bo
 	case count:
 		return V(largest), true
 	}
-	middle := cellMiddle(h.findRank(rank, expired))
+
+	totals := &h.totals
+	if expired > 0 {
+		totals = new([groupCount]group) // stays on the stack
+		h.addTotalsWithout(expired, totals)
+	}
+	middle := cellMiddle(findRank(totals, rank))
 	return V(min(max(middle, smallest), largest)), true
 }
 
@@ -149,23 +156,13 @@ func (h *Histogram[V]) moveTo(elapsed time.Duration) {
 	for index := range expired {
 		slice := h.sliceFromOldest(index)
 		if !allExpired {
-			h.subtract(slice)
+			slice.subtractFrom(&h.totals)
+			h.count -= slice.count
+			h.sum -= slice.sum
 		}
 		slice.reset()
 	}
 	h.window.moveTo(elapsed)
-}
-
-func (h *Histogram[V]) subtract(slice *histogramSlice) {
-	for unvisited := slice.used; unvisited != 0; unvisited &= unvisited - 1 {
-		groupIndex := bits.TrailingZeros64(unvisited)
-		totals := &h.totals[groupIndex]
-		for cell, count := range slice.groups[groupIndex] {
-			totals[cell] -= count
-		}
-	}
-	h.count -= slice.count
-	h.sum -= slice.sum
 }
 
 func (h *Histogram[V]) sliceFromOldest(index int) *histogramSlice {
@@ -192,16 +189,25 @@ func (h *Histogram[V]) extremesWithout(expired int) (smallest, largest uint64) {
 	return smallest, largest
 }
 
-// findRank returns the cell of the value at rank, which must not be larger than the count.
-func (h *Histogram[V]) findRank(rank uint64, expired int) (groupIndex, cell int) {
-	var live group
-	for groupIndex := range h.totals {
-		counts := &h.totals[groupIndex]
-		if expired > 0 {
-			live = h.groupWithout(expired, groupIndex)
-			counts = &live
+// addTotalsWithout does for the counts of all cells what withoutExpired does for one number. It
+// needs result to be zero.
+func (h *Histogram[V]) addTotalsWithout(expired int, result *[groupCount]group) {
+	if h.window.expiredAreFewer(expired) {
+		*result = h.totals
+		for index := range expired {
+			h.sliceFromOldest(index).subtractFrom(result)
 		}
-		for cell, count := range counts {
+		return
+	}
+	for index := expired; index < len(h.slices); index++ {
+		h.sliceFromOldest(index).addTo(result)
+	}
+}
+
+// findRank returns the cell of the value at rank, which must not be larger than the sum of totals.
+func findRank(totals *[groupCount]group, rank uint64) (groupIndex, cell int) {
+	for groupIndex := range totals {
+		for cell, count := range &totals[groupIndex] {
 			if rank <= count {
 				return groupIndex, cell
 			}
@@ -209,35 +215,6 @@ func (h *Histogram[V]) findRank(rank uint64, expired int) (groupIndex, cell int)
 		}
 	}
 	panic("windowstats: rank is larger than the count")
-}
-
-// groupWithout does for the counts of a group what withoutExpired does for one number.
-func (h *Histogram[V]) groupWithout(expired, groupIndex int) group {
-	if expired <= len(h.slices)-expired {
-		counts := h.totals[groupIndex]
-		for index := range expired {
-			slice := h.sliceFromOldest(index)
-			if !slice.uses(groupIndex) {
-				continue
-			}
-			for cell, count := range slice.groups[groupIndex] {
-				counts[cell] -= count
-			}
-		}
-		return counts
-	}
-
-	var counts group
-	for index := expired; index < len(h.slices); index++ {
-		slice := h.sliceFromOldest(index)
-		if !slice.uses(groupIndex) {
-			continue
-		}
-		for cell, count := range slice.groups[groupIndex] {
-			counts[cell] += count
-		}
-	}
-	return counts
 }
 
 func (s *histogramSlice) uses(groupIndex int) bool {
@@ -249,6 +226,24 @@ func (s *histogramSlice) startGroup(groupIndex int) {
 		s.groups[groupIndex] = new(group)
 	}
 	s.used |= 1 << groupIndex
+}
+
+func (s *histogramSlice) addTo(totals *[groupCount]group) {
+	for unvisited := s.used; unvisited != 0; unvisited &= unvisited - 1 {
+		groupIndex := bits.TrailingZeros64(unvisited)
+		for cell, count := range s.groups[groupIndex] {
+			totals[groupIndex][cell] += count
+		}
+	}
+}
+
+func (s *histogramSlice) subtractFrom(totals *[groupCount]group) {
+	for unvisited := s.used; unvisited != 0; unvisited &= unvisited - 1 {
+		groupIndex := bits.TrailingZeros64(unvisited)
+		for cell, count := range s.groups[groupIndex] {
+			totals[groupIndex][cell] -= count
+		}
+	}
 }
 
 func (s *histogramSlice) reset() {

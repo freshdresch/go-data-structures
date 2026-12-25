@@ -70,7 +70,7 @@ entries: 2
 
 Use `slotmap` for objects that many parts of a program refer to and that can disappear at any time, such as connections, sessions, flows, and timers. Each part keeps the key, and a lookup tells it whether the object is still there. The figures are in the [measurements](#measurements).
 
-- **Compared with a Go map with a counter for keys:** `slotmap` was about 3 to 4 times as fast for lookups, 2 to 4 times for replacing entries, and 8 times or more for loops. With 100,000 entries, a lookup took 3.1 ns against 12 ns, and a delete with an insert 14 ns against 52 ns.
+- **Compared with a Go map with a counter for keys:** `slotmap` was about 3 to 4 times as fast for lookups, 2 to 4 times for an insert right after a delete, and 8 times or more for loops. With 100,000 entries, a lookup took 3.1 ns against 12 ns, and a delete with an insert 14 ns against 52 ns. The lead is smaller if [many deletes come before the inserts](#delete-an-entry-and-insert-another), or if the program can tell the Go map [how many entries to expect](#fill-an-empty-map).
 - **A Go map is better for keys that mean something,** such as an address or a name, because a `slotmap` chooses its own keys. It is also better for many maps with a few entries each. A map with 10 entries of 64 bytes allocates 4.9 KB as a `slotmap`, because it makes room for 64 values at a time, and 2.0 KB as a Go map.
 - **A plain pointer is better when nothing refers to an object after its end.** Following it took 2.3 ns with 100,000 objects and 9.6 ns with 1 million, against 3.1 and 18 ns for a lookup. But a pointer keeps a deleted object alive and gives no sign that the object is gone. The garbage collector also visits every pointer. With 1 million objects and 8 references to each, one collection took 8.9 ms with pointers and 0.5 ms with keys. If each object has a pointer in it, it took 10 and 2.1 ms.
 
@@ -101,7 +101,7 @@ The values are in pages of 64 slots, and a page never moves. A key holds the pos
 ## Measurements
 
 - Machine: an Apple M3 Pro and Go 1.27.5. Linux is not measured.
-- Each figure is the median of 7 rounds. Other programs ran during them, so treat differences under about 20% as ties.
+- Each figure is the median of 7 rounds, unless its section says otherwise. Other programs ran during them, so treat differences under about 20% as ties.
 - Values are 64 bytes without pointers. The Go map has `uint64` keys from a counter and holds the values themselves, and the Go map of pointers holds a pointer to each value. All three are called through the same interface.
 - Before a lookup, a replacement, or a loop, each store was filled and then had as many random entries deleted and inserted as it holds. Lookups go through the live keys in random order.
 
@@ -127,17 +127,19 @@ With a copy of the whole value, which is then passed to a function, a lookup too
 | 100,000 | 14 ns | 52 ns | 49 ns |
 | 1 million | 67 ns | 147 ns | 120 ns |
 
+Here, each insert follows a delete and takes its slot, which is still in the processor's cache. In bursts of 100,000 deletes and then 100,000 inserts with 1 million entries, a delete with an insert took 101 ns with `slotmap`, 150 ns with the Go map, and 130 ns with the Go map of pointers. These are the fastest of 25 rounds, because other programs disturbed them.
+
 ### Fill an empty map
 
-Each figure is the time for one insert.
+Each figure is the time for one insert. "Sized Go map" was made with room for all entries, and its column gives the fastest of 25 rounds. `slotmap` has no such option.
 
-| Entries | `slotmap` | Go map | Go map of pointers |
-|---|---|---|---|
-| 10 | 36 ns | 35 ns | 34 ns |
-| 1,000 | 9.6 ns | 43 ns | 39 ns |
-| 100,000 | 9.2 ns | 35 ns | 41 ns |
+| Entries | `slotmap` | Go map | Sized Go map | Go map of pointers |
+|---|---|---|---|---|
+| 10 | 36 ns | 35 ns | 24 ns | 34 ns |
+| 1,000 | 9.6 ns | 43 ns | 17 ns | 39 ns |
+| 100,000 | 9.2 ns | 35 ns | 17 ns | 41 ns |
 
-The longest single insert while filling a map with 1 million entries took 0.06 ms with `slotmap`, 0.13 ms with the Go map, and 0.20 ms with the Go map of pointers.
+The longest single insert while filling a map with 1 million entries took 0.06 ms with `slotmap`, 0.13 ms with the Go map, and 0.20 ms with the Go map of pointers. Neither Go map was sized.
 
 ### Loop
 

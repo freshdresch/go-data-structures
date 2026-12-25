@@ -33,6 +33,10 @@ The [`slotmap` benchmarks](slotmap) compare the package with a Go map of values,
 
 The [timer wheel benchmarks](timerwheel) compare a `Wheel` with resetting a `time.Timer` on one goroutine, and a `Dispatcher` with `time.AfterFunc` for many goroutines. They also measure polling, firing, and moving a crowd of timers on a `Wheel` alone. The [timerwheel guide](../timerwheel/README.md#measurements) has the results and the commands.
 
+## Window statistics
+
+The [`windowstats` benchmarks](windowstats) compare the package with HdrHistogram, `kevinconway/rolling`, and the summaries of VictoriaMetrics and Prometheus. The [package README](../windowstats/README.md#measurements) has the results and the commands.
+
 ## Run the comparison
 
 Run from the repository root with Go, Git, and `benchstat` on the path. Linux also needs `lscpu`

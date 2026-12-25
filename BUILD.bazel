@@ -19,6 +19,7 @@ go_library(
         "//slotmap",
         "//snapmap",
         "//timerwheel",
+        "//windowstats",
         "//xmaps",
         "//xslices",
     ],

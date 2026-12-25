@@ -2,9 +2,10 @@
 
 Generic data structures and collection helpers for Go: fixed-capacity buffers, an ordered map for
 string keys (`buzztree`), a map from ranges to values (`intervalmap`), a map of ranges that never
-overlap (`rangemap`), concurrent ring queues, a concurrent ordered map (`snapmap`), map-backed sets,
-a timer wheel, and functions that complement the standard `maps` and `slices` packages. Import the
-packages you need. There is no Go package at the module root.
+overlap (`rangemap`), concurrent ring queues, a table that gives out its own keys (`slotmap`), a
+concurrent ordered map (`snapmap`), map-backed sets, a timer wheel, and functions that complement
+the standard `maps` and `slices` packages. Import the packages you need. There is no Go package at
+the module root.
 
 ## Packages
 
@@ -17,6 +18,7 @@ packages you need. There is no Go package at the module root.
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
+| [`slotmap`](slotmap/README.md) | Refer to objects by small keys that find nothing once deleted. |
 | [`snapmap`](snapmap/README.md) | Share an ordered map between goroutines, with consistent scans and snapshots. |
 | [`timerwheel`](timerwheel/README.md) | Track many timers in one goroutine, or notify many goroutines when theirs fire. |
 | [`workq`](workq/README.md) | Distribute work to many goroutines, with batching and waiting. |
@@ -37,8 +39,8 @@ go get github.com/freshdresch/go-data-structures/set
 ```
 
 Replace `set` with `buffer`, `buzztree`, `intervalmap`, `rangemap`, `ring/dpdk`, `ring/frontier`,
-`snapmap`, `timerwheel`, `workq`, `xmaps`, or `xslices` for another package. Import paths share the
-prefix `github.com/freshdresch/go-data-structures/`.
+`slotmap`, `snapmap`, `timerwheel`, `workq`, `xmaps`, or `xslices` for another package. Import paths
+share the prefix `github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -155,6 +157,12 @@ Keys are integers, floats, or strings. For IP addresses, [`gaissmai/interval`](h
 [`rangemap`](rangemap/README.md) maps ranges of keys to values, and every key has at most one value. `Set` overwrites whatever the new range covers and cuts ranges that reach out of it. Neighbors that touch and have equal values become one range. `Gaps` lists the parts of a range that have no value, such as data that has not arrived.
 
 Keys are integers, floats, or strings, and values must work with `==`.
+
+## Slot map
+
+[`Map[V any]`](slotmap/map.go) stores values and gives out a small key for each one. A key finds its value without hashing, and finds nothing once the value was deleted. Values never move, so a pointer to one stays valid until its entry is deleted. It fits connections, sessions, or timers that many parts of a program refer to and that can disappear at any time.
+
+For keys that mean something, such as an address, and for many maps with a few entries each, use a Go map. The [`slotmap` guide](slotmap/README.md) has the rules for keys and pointers.
 
 ## Ring buffers
 
@@ -285,7 +293,7 @@ selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
 bazelisk test //buffer/... //buzztree/... //intervalmap/... //rangemap/... //ring/... //set/... \
-    //snapmap/... //timerwheel/... //workq/... //xmaps/... //xslices/...
+    //slotmap/... //snapmap/... //timerwheel/... //workq/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

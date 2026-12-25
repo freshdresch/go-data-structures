@@ -21,8 +21,6 @@ the module root.
 | [`slotmap`](slotmap/README.md) | Refer to objects by small keys that find nothing after the object is deleted. |
 | [`snapmap`](snapmap/README.md) | Share an ordered map between goroutines, with consistent scans and snapshots. |
 | [`timerwheel`](timerwheel/README.md) | Track many timers in one goroutine, or notify many goroutines when theirs fire. |
-| [`workq`](workq/README.md) | Distribute work to many goroutines, with batching and waiting. |
-| [`workq/runner`](workq/runner/README.md) | Own workers, retries, shutdown, and terminal cleanup. |
 | [`xmaps`](xmaps/README.md) | Collect keys or values, invert a map, or merge maps into a new result. |
 | [`xslices`](xslices/README.md) | Remove duplicates, partition elements, and find or reverse elements. |
 
@@ -39,8 +37,8 @@ go get github.com/freshdresch/go-data-structures/set
 ```
 
 Replace `set` with `buffer`, `buzztree`, `intervalmap`, `rangemap`, `ring/dpdk`, `ring/frontier`,
-`slotmap`, `snapmap`, `timerwheel`, `workq`, `xmaps`, or `xslices` for another package. Import paths
-share the prefix `github.com/freshdresch/go-data-structures/`.
+`slotmap`, `snapmap`, `timerwheel`, `xmaps`, or `xslices` for another package. Import paths share
+the prefix `github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -293,7 +291,7 @@ selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
 bazelisk test //buffer/... //buzztree/... //intervalmap/... //rangemap/... //ring/... //set/... \
-    //slotmap/... //snapmap/... //timerwheel/... //workq/... //xmaps/... //xslices/...
+    //slotmap/... //snapmap/... //timerwheel/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

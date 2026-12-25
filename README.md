@@ -3,9 +3,9 @@
 Generic data structures and collection helpers for Go: fixed-capacity buffers, an ordered map for
 string keys (`buzztree`), a map from ranges to values (`intervalmap`), a map of ranges that never
 overlap (`rangemap`), concurrent ring queues, a table that gives out its own keys (`slotmap`), a
-concurrent ordered map (`snapmap`), map-backed sets, a timer wheel, and functions that complement
-the standard `maps` and `slices` packages. Import the packages you need. There is no Go package at
-the module root.
+concurrent ordered map (`snapmap`), map-backed sets, a timer wheel, statistics over a window of
+time (`windowstats`), and functions that complement the standard `maps` and `slices` packages.
+Import the packages you need. There is no Go package at the module root.
 
 ## Packages
 
@@ -21,6 +21,7 @@ the module root.
 | [`slotmap`](slotmap/README.md) | Refer to objects by small keys that find nothing after the object is deleted. |
 | [`snapmap`](snapmap/README.md) | Share an ordered map between goroutines, with consistent scans and snapshots. |
 | [`timerwheel`](timerwheel/README.md) | Track many timers in one goroutine, or notify many goroutines when theirs fire. |
+| [`windowstats`](windowstats/README.md) | Ask for quantiles and rates over the last minute or any other window of time. |
 | [`xmaps`](xmaps/README.md) | Collect keys or values, invert a map, or merge maps into a new result. |
 | [`xslices`](xslices/README.md) | Remove duplicates, partition elements, and find or reverse elements. |
 
@@ -37,8 +38,8 @@ go get github.com/freshdresch/go-data-structures/set
 ```
 
 Replace `set` with `buffer`, `buzztree`, `intervalmap`, `rangemap`, `ring/dpdk`, `ring/frontier`,
-`slotmap`, `snapmap`, `timerwheel`, `xmaps`, or `xslices` for another package. Import paths share
-the prefix `github.com/freshdresch/go-data-structures/`.
+`slotmap`, `snapmap`, `timerwheel`, `windowstats`, `xmaps`, or `xslices` for another package. Import
+paths share the prefix `github.com/freshdresch/go-data-structures/`.
 
 ## Example
 
@@ -231,6 +232,12 @@ It is built for large maps with writers on several cores. With 1 million keys on
 
 Deadlines round up to a tick that you choose. A short tick gives low delay, and a tick near 100 µs used less CPU time than `time.AfterFunc` when tens of thousands of timers fired per second, for a delay of about 0.1 ms. A program with few timers is served better by `time.Timer`.
 
+## Window statistics
+
+[`windowstats`](windowstats/README.md) answers questions about the recent past from a bounded amount of memory. A `Histogram` gives quantiles, the number of values, their sum, and their rate over a window of time, such as the last minute. A `Counter` gives only a sum and its rate. Every method takes the time, so a service that went idle does not keep reporting its last busy minute. Quantiles are at most 1.6% away from the exact value.
+
+With few values in a window, keep them and sort them. If the numbers only go to a dashboard, use a histogram of Prometheus or VictoriaMetrics. The [`windowstats` guide](windowstats/README.md) has the rules for times and concurrency.
+
 ## Map and slice helpers
 
 [`xmaps`](xmaps/maps.go) complements the standard `maps` package:
@@ -291,7 +298,7 @@ selects the Go SDK from `go.mod`. With Bazelisk installed, test the packages:
 
 ```sh
 bazelisk test //buffer/... //buzztree/... //intervalmap/... //rangemap/... //ring/... //set/... \
-    //slotmap/... //snapmap/... //timerwheel/... //xmaps/... //xslices/...
+    //slotmap/... //snapmap/... //timerwheel/... //windowstats/... //xmaps/... //xslices/...
 ```
 
 The [benchmark methodology](benchmark/README.md) describes workloads and comparison limits.

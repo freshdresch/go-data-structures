@@ -25,6 +25,10 @@ The [`intervalmap` benchmarks](intervalmap) are a module of their own, so run th
 
 The [`rangemap` benchmarks](rangemap) compare the package with `regiontree` from `axisds` and with slices of ranges. The [package README](../rangemap/README.md#measurements) has the results and the commands.
 
+## Slot map
+
+The [`slotmap` benchmarks](slotmap) compare the package with a Go map of values, a Go map of pointers, and plain pointers. The [package README](../slotmap/README.md#measurements) has the results and the commands.
+
 ## Workq experiments
 
 The [lightweight-record batching report](workq/lightweight.md) compares workq with individual-record

@@ -1,0 +1,26 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "slotmap",
+    srcs = [
+        "doc.go",
+        "map.go",
+    ],
+    importpath = "github.com/freshdresch/go-data-structures/slotmap",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "slotmap_test",
+    srcs = [
+        "example_test.go",
+        "map_test.go",
+        "model_test.go",
+    ],
+    embed = [":slotmap"],
+    deps = [
+        "@com_github_stretchr_testify//assert:assert",
+        "@com_github_stretchr_testify//require:require",
+    ],
+    visibility = ["//:__subpackages__"],
+)

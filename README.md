@@ -234,7 +234,7 @@ Deadlines round up to a tick that you choose. A short tick gives low delay, and 
 
 ## Window statistics
 
-[`windowstats`](windowstats/README.md) answers questions about the recent past from a bounded amount of memory. A `Histogram` gives quantiles, the number of values, their sum, and their rate over a window of time, such as the last minute. A `Counter` gives only a sum and its rate. Every method takes the time, so a service that went idle does not keep reporting its last busy minute. Quantiles are at most 1.6% away from the exact value.
+[`windowstats`](windowstats/README.md) answers questions about the recent past from a bounded amount of memory. A `Histogram` gives quantiles, the number of values and its rate, and their sum over a window of time, such as the last minute. A `Counter` gives only a sum and its rate. Every method takes the time, so a service that went idle does not keep reporting its last busy minute. Quantiles are at most 1.6% away from the exact value.
 
 With few values in a window, keep them and sort them. If the numbers only go to a dashboard, use a histogram of Prometheus or VictoriaMetrics. The [`windowstats` guide](windowstats/README.md) has the rules for times and concurrency.
 

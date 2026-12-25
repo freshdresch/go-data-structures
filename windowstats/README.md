@@ -110,7 +110,7 @@ More slices make the covered time more even, and take more memory and more time 
 - **Memory never shrinks.** A `Histogram` has 15 KB of totals and about 0.5 KB for each slice, which the constructor allocates. A slice also needs 256 bytes for the values below 32 and for each range from one power of two to the next that its values fall into, which is at most 15 KB. It keeps them for its next use. With 60 slices, a `Histogram` takes at most about 970 KB.
 - **Allocations.** `Record` allocates only when a value falls into a range that its slice never had. Reads never allocate.
 - **Do not copy** a `Histogram` or a `Counter`. `go vet` reports copies. The methods of the zero value panic.
-- **Constructors** panic if the start is the zero time, if the length or number of slices is not positive, or if the window does not fit into a `time.Duration`.
+- **Constructors** panic if the start is the zero time or earlier, if the length or number of slices is not positive, or if the window does not fit into a `time.Duration`.
 
 ## How it works
 
@@ -120,63 +120,66 @@ A histogram counts values in cells. Values below 64 have a cell each. Above that
 
 ## Measurements
 
-- Machine: an Apple M3 Pro and Go 1.27.5. There are no measurements on Linux. Times are medians of 7 rounds, each with every row once, while other programs used one or two cores.
+- Machine: an Apple M3 Pro and Go 1.27.5. There are no measurements on Linux. Times are medians of 7 rounds, each with every row once, while the computer was 56 to 75% idle between the rounds.
 - The values are latencies with a log-normal distribution, a median of 200 µs, and a sigma of 1. The window is one minute.
 - The other libraries are [`hdrhistogram-go`](https://github.com/HdrHistogram/hdrhistogram-go) 1.4.0 with 1 and 2 significant digits, [`kevinconway/rolling`](https://github.com/kevinconway/rolling) 3.0.0 with its `Percentile` function, and the summaries of [`VictoriaMetrics/metrics`](https://github.com/VictoriaMetrics/metrics) 1.45.1 and [`prometheus/client_golang`](https://github.com/prometheus/client_golang) 1.25.0. `FastPercentile` of `rolling` estimates a quantile without a sort and was not measured. The benchmark rotates HdrHistogram's `WindowedHistogram` by time.
 - The Prometheus summary has 5 age buckets and the objectives 0.5 with an error of 0.05 and 0.99 with an error of 0.001. These errors are in the rank, not in the value.
-- The two summaries read the clock themselves and have no number of slices to choose. All other rows get a time from the benchmark.
+- The two summaries have no number of slices to choose and take no time from the caller. Prometheus reads the clock for each value. VictoriaMetrics never does, because a goroutine moves its window every 30 seconds, so its window covers from half a minute to a minute. All other rows get a time from the benchmark.
+- HdrHistogram has a range of 1 µs to 1 hour.
 
-Reading a p99 from a window of 60 slices took 0.25 µs, against 111 µs with the coarser setting of HdrHistogram. Recording took about as long as with the other libraries, except for Prometheus, which needs 441 ns for each value. VictoriaMetrics needs a tenth of the memory, but its p99 was 15% too low.
+Reading a p99 from a window of 60 slices took 0.23 µs. It took 0.64 µs with Prometheus, 13 µs with VictoriaMetrics, and 66 µs with the coarser setting of HdrHistogram. One goroutine recorded about as fast as with the other libraries, except for Prometheus, which needs 407 ns for each value. VictoriaMetrics records almost twice as many values per second from many goroutines, and needs a tenth of the memory, but its p99 was 15% too low.
 
 ### Record a value
 
-One goroutine records, and time advances 10 µs for each value. The windows have 60 slices.
+One goroutine records, and time advances 100 µs for each value. The windows have 60 slices, and are full when the measurement starts. The times do not include reading the clock, except for Prometheus. A program that has no time at hand needs about 31 ns more for each value, but not with VictoriaMetrics.
 
 | Implementation | Time for each value |
 |---|---|
-| `windowstats` | 12 ns |
-| HdrHistogram, 1 digit | 11 ns |
-| HdrHistogram, 2 digits | 11 ns |
-| `rolling` | 14 ns |
-| VictoriaMetrics | 12 ns |
-| Prometheus | 441 ns |
+| `windowstats` | 11 ns |
+| HdrHistogram, 1 digit | 10 ns |
+| HdrHistogram, 2 digits | 10 ns |
+| `rolling` | 12 ns |
+| VictoriaMetrics | 13 ns |
+| Prometheus | 407 ns |
 
 ### Record from many goroutines
 
-11 goroutines record into one value. Each reads the clock before it records. VictoriaMetrics and Prometheus have their own lock, and the others are behind a `sync.Mutex`.
+11 goroutines record into one value for about 0.1 s, so the window hardly moves. VictoriaMetrics and Prometheus have their own lock, and the others are behind a `sync.Mutex`. The goroutines read the clock for each value, except for VictoriaMetrics, which needs no time.
 
 | Implementation | Values per second, all goroutines together |
 |---|---|
-| `windowstats` | 5.6 million |
-| HdrHistogram, 1 digit | 6.1 million |
-| HdrHistogram, 2 digits | 5.6 million |
-| `rolling` | 6.2 million |
-| VictoriaMetrics | 6.2 million |
-| Prometheus | 1.9 million |
+| `windowstats` | 6.1 million |
+| HdrHistogram, 1 digit | 6.6 million |
+| HdrHistogram, 2 digits | 6.4 million |
+| `rolling` | 6.7 million |
+| VictoriaMetrics | 11.6 million |
+| Prometheus | 2.6 million |
 
 ### Read the 99th percentile
 
 The window holds 600,000 values, spread evenly over it. VictoriaMetrics offers a quantile only in the text for a scrape, so its time includes writing and parsing that text.
 
+A program that wants several quantiles pays for each one with `windowstats`. HdrHistogram adds up its slices once for all of them, and the two summaries always compute all that they were set up with, which are three for VictoriaMetrics and two for Prometheus.
+
 | Implementation | 10 slices | 60 slices |
 |---|---|---|
-| `windowstats` | 0.21 µs | 0.25 µs |
-| HdrHistogram, 1 digit | 20 µs | 111 µs |
-| HdrHistogram, 2 digits | 123 µs | 713 µs |
-| `rolling` | 184 ms | 184 ms |
+| `windowstats` | 0.19 µs | 0.23 µs |
+| HdrHistogram, 1 digit | 12 µs | 66 µs |
+| HdrHistogram, 2 digits | 63 µs | 353 µs |
+| `rolling` | 180 ms | 179 ms |
 
 | Implementation | Read p99 |
 |---|---|
-| VictoriaMetrics | 15 µs |
-| Prometheus, 5 age buckets | 0.73 µs |
+| VictoriaMetrics | 13 µs |
+| Prometheus, 5 age buckets | 0.64 µs |
 
 The same read with `windowstats` and 60 slices, when some slices have expired since the last value:
 
 | Expired slices | Read p99 |
 |---|---|
 | 1 | 1.1 µs |
-| 30 | 6.2 µs |
-| 59 | 0.67 µs |
+| 30 | 5.9 µs |
+| 59 | 0.70 µs |
 
 ### Move the window
 
@@ -184,8 +187,8 @@ The time of the one `Record` that moves a `windowstats` histogram with 60 slices
 
 | The window moves by | Time of the call |
 |---|---|
-| One slice | 0.37 µs |
-| The whole window | 8.1 µs |
+| One slice | 0.28 µs |
+| The whole window | 3.4 µs |
 
 ### Counter
 
@@ -193,8 +196,8 @@ A `Counter[uint64]` with 60 slices.
 
 | Method | Time of a call |
 |---|---|
-| `Add` | 11 ns |
-| `Rate` | 15 ns |
+| `Add` | 9 ns |
+| `Rate` | 14 ns |
 
 ### Memory
 
@@ -202,9 +205,9 @@ The heap that each implementation takes after one window of 600,000 values, befo
 
 | Implementation | 10 slices | 60 slices |
 |---|---|---|
-| `windowstats` | 58 KB | 245 KB |
-| HdrHistogram, 1 digit | 61 KB | 336 KB |
-| HdrHistogram, 2 digits | 452 KB | 2.5 MB |
+| `windowstats` | 58 KB | 239 KB |
+| HdrHistogram, 1 digit | 47 KB | 258 KB |
+| HdrHistogram, 2 digits | 317 KB | 1.8 MB |
 | `rolling` | 5.6 MB | 5.9 MB |
 
 | Implementation | Memory |

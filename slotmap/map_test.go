@@ -121,23 +121,36 @@ func TestConcurrentLookupsAndLoops(t *testing.T) {
 		})
 	}
 	users.Wait()
-
-	// Only pointers can be used while another goroutine changes the map.
 	for _, key := range owned {
-		counter, _ := entries.Pointer(key)
+		value, _ := entries.Get(key)
+		assert.Equal(t, rounds, value)
+	}
+}
+
+func TestPointersStayUsableWhileMapChanges(t *testing.T) {
+	const goroutines, rounds = 4, 100
+	var entries slotmap.Map[int]
+	var counters []*int
+	for range goroutines {
+		counter, _ := entries.Pointer(entries.Insert(0))
+		counters = append(counters, counter)
+	}
+
+	var users sync.WaitGroup
+	for _, counter := range counters {
 		users.Go(func() {
 			for range rounds {
 				*counter++
 			}
 		})
 	}
+	// The inserts need more than one page.
 	for range rounds {
 		entries.Delete(entries.Insert(0))
 		entries.Insert(0)
 	}
 	users.Wait()
-	for _, key := range owned {
-		value, _ := entries.Get(key)
-		assert.Equal(t, 2*rounds, value)
+	for _, counter := range counters {
+		assert.Equal(t, rounds, *counter)
 	}
 }

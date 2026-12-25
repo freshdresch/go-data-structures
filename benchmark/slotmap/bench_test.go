@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-var sizes = []int{1_000, 100_000, 1_000_000}
+var lookupSizes = []int{1_000, 100_000, 1_000_000}
 
 // forEachStore runs a benchmark for each implementation and size. The benchmark gets no store,
 // so that every run makes its own.
@@ -25,7 +25,7 @@ func forEachStore(
 
 // The handles are in random order, so going through them in turn visits random entries.
 func BenchmarkGet(b *testing.B) {
-	forEachStore(b, sizes, func(b *testing.B, impl implementation, size int) {
+	forEachStore(b, lookupSizes, func(b *testing.B, impl implementation, size int) {
 		entries := impl.newStore()
 		live := fill(entries, size)
 		next := 0
@@ -40,7 +40,7 @@ func BenchmarkGet(b *testing.B) {
 }
 
 func BenchmarkPointer(b *testing.B) {
-	forEachStore(b, sizes, func(b *testing.B, impl implementation, size int) {
+	forEachStore(b, lookupSizes, func(b *testing.B, impl implementation, size int) {
 		entries := impl.newStore()
 		live := fill(entries, size)
 		next := 0
@@ -60,7 +60,7 @@ var follow = func(value *record) uint64 {
 }
 
 func BenchmarkFollowPointer(b *testing.B) {
-	for _, size := range sizes {
+	for _, size := range lookupSizes {
 		b.Run(fmt.Sprintf("size=%d", size), func(b *testing.B) {
 			live := allocateRecords(size)
 			next := 0
@@ -93,7 +93,7 @@ func allocateRecords(size int) []*record {
 }
 
 func BenchmarkReplace(b *testing.B) {
-	forEachStore(b, sizes, func(b *testing.B, impl implementation, size int) {
+	forEachStore(b, lookupSizes, func(b *testing.B, impl implementation, size int) {
 		entries := impl.newStore()
 		live := fill(entries, size)
 		next := 0
@@ -108,18 +108,51 @@ func BenchmarkReplace(b *testing.B) {
 	})
 }
 
+// BenchmarkReplaceInBursts deletes many entries before it inserts as many, as an expiry loop does.
+func BenchmarkReplaceInBursts(b *testing.B) {
+	const burst = 100_000
+	forEachStore(b, []int{1_000_000}, func(b *testing.B, impl implementation, size int) {
+		entries := impl.newStore()
+		live := fill(entries, size)
+		first := 0
+		for b.Loop() {
+			replaced := live[first : first+burst]
+			for _, key := range replaced {
+				entries.remove(key)
+			}
+			for i := range replaced {
+				replaced[i] = entries.insert(record{id: uint64(i)})
+			}
+			first = (first + burst) % size
+		}
+		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*burst), "ns/entry")
+	})
+}
+
 func BenchmarkInsertAll(b *testing.B) {
 	insertSizes := []int{10, 1_000, 100_000}
 	forEachStore(b, insertSizes, func(b *testing.B, impl implementation, size int) {
-		b.ReportAllocs()
-		for b.Loop() {
-			entries := impl.newStore()
-			for i := range size {
-				entries.insert(record{id: uint64(i)})
-			}
-		}
-		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(size), "ns/entry")
+		benchmarkInsertAll(b, impl.newStore, size)
 	})
+	for _, size := range insertSizes {
+		newSizedStore := func() store {
+			return &mapStore{entries: make(map[uint64]record, size)}
+		}
+		b.Run(fmt.Sprintf("impl=gomapsized/size=%d", size), func(b *testing.B) {
+			benchmarkInsertAll(b, newSizedStore, size)
+		})
+	}
+}
+
+func benchmarkInsertAll(b *testing.B, newStore func() store, size int) {
+	b.ReportAllocs()
+	for b.Loop() {
+		entries := newStore()
+		for i := range size {
+			entries.insert(record{id: uint64(i)})
+		}
+	}
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*size), "ns/entry")
 }
 
 func BenchmarkLoop(b *testing.B) {

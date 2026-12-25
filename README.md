@@ -18,7 +18,7 @@ the module root.
 | [`ring/dpdk`](ring/dpdk/README.md) | Transfer values or batches, modeled on DPDK's `rte_ring`. |
 | [`ring/frontier`](ring/README.md) | Transfer values or batches with no wait for earlier callers. |
 | [`set`](set/README.md) | Track membership and compute unions, intersections, and differences. |
-| [`slotmap`](slotmap/README.md) | Refer to objects by small keys that find nothing once deleted. |
+| [`slotmap`](slotmap/README.md) | Refer to objects by small keys that find nothing after the object is deleted. |
 | [`snapmap`](snapmap/README.md) | Share an ordered map between goroutines, with consistent scans and snapshots. |
 | [`timerwheel`](timerwheel/README.md) | Track many timers in one goroutine, or notify many goroutines when theirs fire. |
 | [`workq`](workq/README.md) | Distribute work to many goroutines, with batching and waiting. |

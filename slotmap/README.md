@@ -72,24 +72,25 @@ Use `slotmap` for objects that many parts of a program refer to and that can dis
 
 - **Compared with a Go map with a counter for keys:** `slotmap` was about 3 to 4 times as fast for lookups, 2 to 4 times for replacing entries, and 8 times or more for loops. With 100,000 entries, a lookup took 3.1 ns against 12 ns, and a delete with an insert 14 ns against 52 ns.
 - **A Go map is better for keys that mean something,** such as an address or a name, because a `slotmap` chooses its own keys. It is also better for many maps with a few entries each. A map with 10 entries of 64 bytes allocates 4.9 KB as a `slotmap`, because it makes room for 64 values at a time, and 2.0 KB as a Go map.
-- **A plain pointer is better when nothing refers to an object after its end.** Following it took 2.3 ns with 100,000 objects and 9.6 ns with 1 million, against 3.1 and 18 ns for a lookup. But a pointer keeps a deleted object alive and gives no sign that the object is gone. The garbage collector also visits every pointer. With 1 million objects and 8 references to each, one collection took 8.9 ms with pointers and 0.5 ms with keys.
+- **A plain pointer is better when nothing refers to an object after its end.** Following it took 2.3 ns with 100,000 objects and 9.6 ns with 1 million, against 3.1 and 18 ns for a lookup. But a pointer keeps a deleted object alive and gives no sign that the object is gone. The garbage collector also visits every pointer. With 1 million objects and 8 references to each, one collection took 8.9 ms with pointers and 0.5 ms with keys. If each object has a pointer in it, it took 10 and 2.1 ms.
 
 ## What to know
 
 - A map never gives out a key twice, so the key of a deleted entry finds nothing for as long as the map lives. Keep the key, not a pointer, in code that can outlive the entry.
-- A key belongs to the map that returned it. Another map can have an entry with an equal key, and the compiler reports a mistake only if the types of the values differ.
+- A key belongs to the map that returned it. Another map can have an entry with an equal key, and the compiler reports a mistake only if the types of the values differ. The zero `Key` finds nothing in any map.
+- A value that needs its own key can get it through `Pointer` after the insert.
+- `encoding/json` writes a `Key` as `{}` without an error, so do not store keys as JSON.
 - Values never move, so a pointer from `Pointer` or `All` stays valid until its entry is deleted. After that, you must not use it. Take the value from the result of `Delete`.
 - Several goroutines can call `Get`, `Pointer`, `Len`, and `All` at once. `Insert`, `Delete`, and `Clear` need exclusive access to the map, also against a loop over `All` until it ends.
 - A goroutine can use a pointer while another one, with that exclusive access, inserts entries or deletes other ones, but not while it calls `Clear`. `Get` and `Delete` copy the value, so they must not run while another goroutine writes it through a pointer.
 - The body of a loop over `All` can insert and delete entries. The loop does not visit an entry that is deleted before the loop reaches it. It may visit an entry that is inserted during the loop, and it always ends. The order is not specified.
 - `Insert`, `Get`, and `Delete` copy the value. Store large values as pointers. On 32-bit platforms, a map with values of more than about 32 MiB does not compile.
 - A map keeps the memory of its largest size for later inserts, and the time of a loop and of `Clear` depends on that size. A deleted value is overwritten, so what it points to can be freed.
-- To free all memory of a map, assign `slotmap.Map[V]{}` to it, but not while a loop over it runs. This starts the keys again, so an old key can then find a new entry.
+- A place that has held 2³¹ entries is not used again, so a program that inserts and deletes without a pause slowly makes a map larger.
+- To free all memory of a map, assign `slotmap.Map[V]{}` to it. That needs exclusive access, and no loop over the map may be running. It starts the keys again, so an old key can then find a new entry.
 - A pointer to a value keeps the 64 values around it alive, with everything that they point to, even if the program drops the map.
 - Do not copy a map after first use. `go vet` reports copies.
 - A map has at most 2³² − 64 slots. `Insert` panics when it needs another one.
-
-The [package comment](doc.go) has the full rules.
 
 ## How it works
 
@@ -114,7 +115,9 @@ The values are in pages of 64 slots, and a page never moves. A key holds the pos
 | 100,000 | 3.1 ns | 12 ns | 14 ns | 2.3 ns |
 | 1 million | 18 ns | 51 ns | 62 ns | 9.6 ns |
 
-The processor works on several of these lookups at once, because none depends on the one before. A program that needs the result of one lookup for the next one waits longer with every store. `Get`, which copies the whole value, took 4.8, 6.9, and 29 ns with `slotmap`.
+The processor can work on several of these lookups at once, because none depends on the one before.
+
+With a copy of the whole value, which is then passed to a function, a lookup took 4.8, 6.9, and 29 ns with `Get` of `slotmap`, 18, 38, and 165 ns with the Go map, and 19, 43, and 220 ns with the Go map of pointers. The cause of these large differences is not known, so compare the maps by the table.
 
 ### Delete an entry and insert another
 
@@ -162,7 +165,7 @@ Bytes for each entry after inserts only, without the memory for the keys that th
 
 ### Garbage collection
 
-The time of one collection with 1 million entries and 8 references to each. The references are keys, or pointers in the last column. The second row has values with a pointer in them.
+The time of one collection with 1 million entries and 8 references to each. The references are keys, or pointers in the last column. The second row has values with a pointer in them, all to the same small object. Values that point to objects of their own take longer with every store.
 
 | Values | `slotmap` | Go map | Go map of pointers | Plain pointers |
 |---|---|---|---|---|
@@ -171,12 +174,12 @@ The time of one collection with 1 million entries and 8 references to each. The 
 
 ## Run the benchmarks and tests
 
-The [benchmarks](../benchmark/slotmap) are in the benchmark module, which is a separate Go module, so run them from inside `benchmark/`. From the repository root:
+The [benchmarks](../benchmark/slotmap) are in the benchmark module, which is a separate Go module, so run them from inside `benchmark/`. They need Go 1.27 or later. From the repository root:
 
 ```sh
-(cd benchmark && go test -run '^$' -bench 'Get|Pointer|Replace|InsertAll|Loop' -count 5 -timeout 0 ./slotmap)
-(cd benchmark && go test -run '^$' -bench 'Memory|SlowestInsert' -benchtime 1x -count 5 ./slotmap)
-(cd benchmark && go test -run '^$' -bench Collection -benchtime 10x -count 5 ./slotmap)
+(cd benchmark && go test -run '^$' -bench 'Get|Pointer|Replace|InsertAll|Loop' -benchtime 50ms -count 7 ./slotmap)
+(cd benchmark && go test -run '^$' -bench 'Memory|SlowestInsert' -benchtime 1x -count 7 ./slotmap)
+(cd benchmark && go test -run '^$' -bench Collection -benchtime 10x -count 7 ./slotmap)
 ```
 
 Run the tests from the repository root:

@@ -13,7 +13,8 @@ const (
 )
 
 // Key identifies an entry of a [Map] with values of type V. The zero Key identifies none. Keys can
-// be compared with == and used as keys of a Go map. They have no JSON form.
+// be compared with == and used as keys of a Go map. encoding/json writes a Key as {} without an
+// error, so do not store keys as JSON.
 type Key[V any] struct {
 	_          [0]*V // keeps a Key[A] from being converted to a Key[B]
 	position   uint32

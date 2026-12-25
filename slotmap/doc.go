@@ -35,11 +35,12 @@
 // does not compile.
 //
 // A Map keeps the memory of its largest size for later inserts. A deleted value is overwritten,
-// so what it points to can be freed. To free all memory of a Map, assign Map[V]{} to it, but not
-// while a loop over it runs. This starts the keys again, so an old key can then find a new entry.
+// so what it points to can be freed. To free all memory of a Map, assign Map[V]{} to it. That
+// needs exclusive access, and no loop over the Map may be running. It starts the keys again, so an
+// old key can then find a new entry.
 //
-// The place of an entry is given up after it held 2³¹ of them, so a program that inserts and
-// deletes without a pause slowly makes a Map larger.
+// A place that has held 2³¹ entries is not used again, so a program that inserts and deletes
+// without a pause slowly makes a Map larger.
 //
 // A pointer to a value keeps the 64 values around it alive, with everything that they point to,
 // even if the program drops the Map.

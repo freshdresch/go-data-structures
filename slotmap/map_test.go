@@ -13,6 +13,7 @@ import (
 )
 
 func TestKeyOfLargerMapFindsNothing(t *testing.T) {
+	t.Parallel()
 	var small, large slotmap.Map[int]
 	small.Insert(1)
 	var last slotmap.Key[int]
@@ -24,6 +25,7 @@ func TestKeyOfLargerMapFindsNothing(t *testing.T) {
 }
 
 func TestLoopEndsWhileBodyInserts(t *testing.T) {
+	t.Parallel()
 	var entries slotmap.Map[int]
 	entries.Insert(0)
 	passes := 0
@@ -38,6 +40,7 @@ func TestLoopEndsWhileBodyInserts(t *testing.T) {
 }
 
 func TestIteratorReadsMapInEachLoop(t *testing.T) {
+	t.Parallel()
 	var entries slotmap.Map[int]
 	all := entries.All()
 	for want := range 3 {
@@ -51,6 +54,7 @@ func TestIteratorReadsMapInEachLoop(t *testing.T) {
 }
 
 func TestDeletedValuesCanBeFreed(t *testing.T) {
+	t.Parallel()
 	var entries slotmap.Map[*[64]int]
 	insert := func() (slotmap.Key[*[64]int], weak.Pointer[[64]int]) {
 		value := new([64]int)
@@ -96,10 +100,11 @@ func TestLookupsReuseAndLoopsDoNotAllocate(t *testing.T) {
 }
 
 func TestConcurrentLookupsAndLoops(t *testing.T) {
+	t.Parallel()
 	const goroutines, rounds = 4, 100
 	var entries slotmap.Map[int]
 	shared := entries.Insert(7)
-	var owned []slotmap.Key[int]
+	owned := make([]slotmap.Key[int], 0, goroutines)
 	for range goroutines {
 		owned = append(owned, entries.Insert(0))
 	}
@@ -128,9 +133,10 @@ func TestConcurrentLookupsAndLoops(t *testing.T) {
 }
 
 func TestPointersStayUsableWhileMapChanges(t *testing.T) {
+	t.Parallel()
 	const goroutines, rounds = 4, 100
 	var entries slotmap.Map[int]
-	var counters []*int
+	counters := make([]*int, 0, goroutines)
 	for range goroutines {
 		counter, _ := entries.Pointer(entries.Insert(0))
 		counters = append(counters, counter)

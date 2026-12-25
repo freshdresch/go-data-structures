@@ -1,6 +1,7 @@
 package slotmap
 
 import (
+	"fmt"
 	"maps"
 	"math/bits"
 	"math/rand/v2"
@@ -20,7 +21,7 @@ type modeled struct {
 	entries  Map[int]
 	live     map[Key[int]]entry
 	issued   []Key[int]
-	isIssued map[Key[int]]bool
+	isIssued map[Key[int]]struct{}
 
 	// steps holds what is left of the input. The bodies of loops take steps from it too.
 	steps []byte
@@ -30,13 +31,14 @@ func (m *modeled) insert(t *testing.T) {
 	t.Helper()
 	value := len(m.issued) + 1
 	key := m.entries.Insert(value)
-	require.False(t, m.isIssued[key], "%v was given out twice", key)
-	m.isIssued[key] = true
+	_, wasIssued := m.isIssued[key]
+	require.False(t, wasIssued, "%v was given out twice", key)
+	m.isIssued[key] = struct{}{}
 	m.issued = append(m.issued, key)
 
 	pointer, _ := m.entries.Pointer(key)
 	m.live[key] = entry{value: value, pointer: pointer}
-	require.True(t, m.matches(key), "%v", key)
+	m.requireMatch(t, key)
 }
 
 func (m *modeled) remove(t *testing.T, key Key[int]) {
@@ -48,25 +50,35 @@ func (m *modeled) remove(t *testing.T, key Key[int]) {
 	delete(m.live, key)
 }
 
-// matches reports whether lookups of key find what the model has for it.
-func (m *modeled) matches(key Key[int]) bool {
+// requireMatch compares pointers with ==, because require.Equal compares what they point to.
+func (m *modeled) requireMatch(t *testing.T, key Key[int]) {
+	t.Helper()
 	want, isLive := m.live[key]
 	value, found := m.entries.Get(key)
 	pointer, pointerFound := m.entries.Pointer(key)
+	got := entry{value: value, pointer: pointer}
 	sameFound := found == isLive && pointerFound == isLive
-	return sameFound && want == entry{value: value, pointer: pointer}
+	if !sameFound || got != want {
+		require.Failf(
+			t,
+			"lookup differs from the model",
+			"%v: got %+v (Get %v, Pointer %v), want %+v (live %v)",
+			key, got, found, pointerFound, want, isLive,
+		)
+	}
 }
 
 // loop takes a step in every pass, and stops after limit passes.
 func (m *modeled) loop(t *testing.T, limit, depth int) {
 	t.Helper()
 	liveAtStart := maps.Clone(m.live)
-	visited := make(map[Key[int]]bool)
+	visited := make(map[Key[int]]struct{})
 	for key, pointer := range m.entries.All() {
-		require.True(t, m.live[key].pointer == pointer, "%v is not live", key)
-		require.False(t, visited[key], "%v came twice", key)
-		require.True(t, m.matches(key), "%v", key)
-		visited[key] = true
+		require.Same(t, m.live[key].pointer, pointer, "%v is not live", key)
+		_, wasVisited := visited[key]
+		require.False(t, wasVisited, "%v came twice", key)
+		m.requireMatch(t, key)
+		visited[key] = struct{}{}
 		if len(visited) == limit {
 			return
 		}
@@ -75,7 +87,8 @@ func (m *modeled) loop(t *testing.T, limit, depth int) {
 
 	for key := range liveAtStart {
 		_, isLive := m.live[key]
-		require.True(t, visited[key] || !isLive, "%v was not visited", key)
+		_, wasVisited := visited[key]
+		require.True(t, wasVisited || !isLive, "%v was not visited", key)
 	}
 }
 
@@ -125,9 +138,9 @@ func (m *modeled) step(t *testing.T, depth int) {
 	}
 
 	require.Equal(t, len(m.live), m.entries.Len())
-	require.True(t, m.matches(Key[int]{}), "zero key")
+	m.requireMatch(t, Key[int]{})
 	for _, key := range keys {
-		require.True(t, m.matches(key), "%v", key)
+		m.requireMatch(t, key)
 	}
 }
 
@@ -138,10 +151,9 @@ const (
 	nearEnd            // the first slots are free and can hold one to three more entries each
 )
 
-// runSteps does what data describes.
 func runSteps(t *testing.T, data []byte, start startState) *modeled {
 	t.Helper()
-	model := &modeled{live: make(map[Key[int]]entry), isIssued: make(map[Key[int]]bool)}
+	model := &modeled{live: make(map[Key[int]]entry), isIssued: make(map[Key[int]]struct{})}
 	if start == nearEnd {
 		for range 2 * pageSize {
 			model.insert(t)
@@ -149,7 +161,9 @@ func runSteps(t *testing.T, data []byte, start startState) *modeled {
 		model.entries.Clear()
 		clear(model.live)
 		for i := range uint32(2 * pageSize) {
-			model.entries.pages[i/pageSize].slots[i%pageSize].generation = -(2 * (1 + i%3))
+			entriesLeft := 1 + i%3
+			// Each entry takes two generations, and the slot retires when they wrap to 0.
+			model.entries.slotAt(i).generation = -(2 * entriesLeft)
 		}
 	}
 
@@ -159,7 +173,7 @@ func runSteps(t *testing.T, data []byte, start startState) *modeled {
 	}
 	model.loop(t, noLimit, 0)
 	for _, key := range model.issued {
-		require.True(t, model.matches(key), "%v", key)
+		model.requireMatch(t, key)
 	}
 
 	liveBits := 0
@@ -172,8 +186,9 @@ func runSteps(t *testing.T, data []byte, start startState) *modeled {
 
 func randomSteps(seed uint64) []byte {
 	random := rand.New(rand.NewPCG(seed, 0))
-	var data []byte
-	for i := range 1000 {
+	const steps = 1000
+	data := make([]byte, 0, steps*stepBytes)
+	for i := range steps {
 		kind := random.IntN(stepKinds)
 		// Clearing the map more often would keep it small.
 		if kind == clearAll && i%8 != 0 {
@@ -187,10 +202,14 @@ func randomSteps(seed uint64) []byte {
 
 func TestMapMatchesModel(t *testing.T) {
 	for seed := range uint64(3) {
-		data := randomSteps(seed)
-		runSteps(t, data, empty)
-		aged := runSteps(t, data, nearEnd)
-		require.Zero(t, aged.entries.pages[0].slots[0].generation, "the steps no longer use up a slot")
+		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
+			t.Parallel()
+			data := randomSteps(seed)
+			runSteps(t, data, empty)
+			aged := runSteps(t, data, nearEnd)
+			firstSlot := aged.entries.slotAt(0)
+			require.Zero(t, firstSlot.generation, "the steps no longer use up a slot")
+		})
 	}
 }
 
@@ -205,10 +224,11 @@ func FuzzMap(f *testing.F) {
 }
 
 func TestInsertPanicsAtLimit(t *testing.T) {
+	t.Parallel()
 	var entries Map[int]
 	first, second := entries.Insert(1), entries.Insert(2)
-	entries.unused = maxSlots
-	assert.PanicsWithValue(t, "slotmap: too many entries", func() { entries.Insert(3) })
+	entries.firstUnused = maxSlots
+	assert.PanicsWithValue(t, "slotmap: too many slots", func() { entries.Insert(3) })
 	assert.Equal(t, 2, entries.Len())
 
 	entries.Delete(first)

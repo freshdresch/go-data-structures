@@ -38,8 +38,8 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
-// Map holds values and finds them by [Key]. The zero value is an empty map. It must not be copied
-// after first use.
+// Map holds values and finds them by [Key]. The zero value is an empty map. Do not copy it after
+// first use.
 //
 // Several goroutines can call Get, Pointer, Len, and All at once. Insert, Delete, and Clear need
 // exclusive access to the Map, also against a loop over All until it ends. The package comment
@@ -47,10 +47,10 @@ func (*noCopy) Unlock() {}
 type Map[V any] struct {
 	_ noCopy
 
-	pages     []page[V]
-	unused    uint32 // slots from this position on were never used
-	firstFree uint32 // position plus 1 of the slot that was freed last, or 0 if there is none
-	length    int
+	pages       []page[V]
+	firstUnused uint32 // slots from this position on were never used
+	firstFree   uint32 // position plus 1 of the slot that was freed last, or 0 if there is none
+	length      int
 }
 
 func holdsEntry(generation uint32) bool {
@@ -59,6 +59,10 @@ func holdsEntry(generation uint32) bool {
 
 func liveBit(position uint32) uint64 {
 	return 1 << (position % pageSize)
+}
+
+func (m *Map[V]) slotAt(position uint32) *slot[V] {
+	return &m.pages[position/pageSize].slots[position%pageSize]
 }
 
 // find returns the slot that holds the entry of key, or nil if there is none.
@@ -72,24 +76,24 @@ func (m *Map[V]) find(key Key[V]) *slot[V] {
 		return nil
 	}
 
-	holder := &m.pages[pageIndex].slots[key.position%pageSize]
-	if holder.generation != key.generation {
+	// With slotAt, Get and Pointer would be too large for the compiler to inline.
+	entrySlot := &m.pages[pageIndex].slots[key.position%pageSize]
+	if entrySlot.generation != key.generation {
 		return nil
 	}
-	return holder
+	return entrySlot
 }
 
 // Insert adds an entry with the value and returns its key. It panics if the map needs more than
 // 2³² − 64 slots.
 func (m *Map[V]) Insert(value V) Key[V] {
 	position := m.takeSlot()
-	home := &m.pages[position/pageSize]
-	taken := &home.slots[position%pageSize]
-	taken.value = value
-	taken.generation++
-	home.live |= liveBit(position)
+	entrySlot := m.slotAt(position)
+	entrySlot.value = value
+	entrySlot.generation++
+	m.pages[position/pageSize].live |= liveBit(position)
 	m.length++
-	return Key[V]{position: position, generation: taken.generation}
+	return Key[V]{position: position, generation: entrySlot.generation}
 }
 
 // takeSlot returns the position of the slot that was freed last, which is likely still in the
@@ -97,57 +101,57 @@ func (m *Map[V]) Insert(value V) Key[V] {
 func (m *Map[V]) takeSlot() uint32 {
 	if m.firstFree != 0 {
 		position := m.firstFree - 1
-		m.firstFree = m.pages[position/pageSize].slots[position%pageSize].nextFree
+		m.firstFree = m.slotAt(position).nextFree
 		return position
 	}
-	if m.unused == maxSlots {
-		panic("slotmap: too many entries")
+	if m.firstUnused == maxSlots {
+		panic("slotmap: too many slots")
 	}
 
-	position := m.unused
+	position := m.firstUnused
 	if position%pageSize == 0 {
 		m.pages = append(m.pages, page[V]{slots: new([pageSize]slot[V])})
 	}
-	m.unused++
+	m.firstUnused++
 	return position
 }
 
 // Get returns the value of key, or false if the map has no entry for it.
 func (m *Map[V]) Get(key Key[V]) (value V, found bool) {
-	holder := m.find(key)
-	if holder == nil {
+	entrySlot := m.find(key)
+	if entrySlot == nil {
 		return value, false
 	}
-	return holder.value, true
+	return entrySlot.value, true
 }
 
-// Pointer returns a pointer to the value of key, or false if the map has no entry for it. The
-// pointer must not be used after the entry is deleted.
+// Pointer returns a pointer to the value of key, or false if the map has no entry for it. Do not
+// use the pointer after the entry is deleted.
 func (m *Map[V]) Pointer(key Key[V]) (value *V, found bool) {
-	holder := m.find(key)
-	if holder == nil {
+	entrySlot := m.find(key)
+	if entrySlot == nil {
 		return nil, false
 	}
-	return &holder.value, true
+	return &entrySlot.value, true
 }
 
 // Delete removes the entry of key and returns its value, or false if the map has no entry for it.
 func (m *Map[V]) Delete(key Key[V]) (previous V, deleted bool) {
-	freed := m.find(key)
-	if freed == nil {
+	entrySlot := m.find(key)
+	if entrySlot == nil {
 		return previous, false
 	}
 
 	var zero V
-	previous, freed.value = freed.value, zero
-	freed.generation++
+	previous, entrySlot.value = entrySlot.value, zero
+	entrySlot.generation++
 	m.pages[key.position/pageSize].live &^= liveBit(key.position)
 	m.length--
 
 	// A slot whose generation wrapped is retired, because another entry would repeat its first key.
-	isRetired := freed.generation == 0
+	isRetired := entrySlot.generation == 0
 	if !isRetired {
-		freed.nextFree = m.firstFree
+		entrySlot.nextFree = m.firstFree
 		m.firstFree = key.position + 1
 	}
 	return previous, true
@@ -171,18 +175,18 @@ func (m *Map[V]) All() iter.Seq2[Key[V], *V] {
 	return func(yield func(Key[V], *V) bool) {
 		// Pages that the body adds are not visited, so the loop ends.
 		for pageIndex := range len(m.pages) {
-			current := m.pages[pageIndex]
-			for unvisited := current.live; unvisited != 0; unvisited &= unvisited - 1 {
+			entryPage := m.pages[pageIndex]
+			for unvisited := entryPage.live; unvisited != 0; unvisited &= unvisited - 1 {
 				index := bits.TrailingZeros64(unvisited)
-				holder := &current.slots[index]
+				entrySlot := &entryPage.slots[index]
 				// The body can delete an entry after the loop read the bits of its page.
-				if !holdsEntry(holder.generation) {
+				if !holdsEntry(entrySlot.generation) {
 					continue
 				}
 
 				position := uint32(pageIndex)*pageSize + uint32(index)
-				key := Key[V]{position: position, generation: holder.generation}
-				if !yield(key, &holder.value) {
+				key := Key[V]{position: position, generation: entrySlot.generation}
+				if !yield(key, &entrySlot.value) {
 					return
 				}
 			}

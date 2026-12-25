@@ -15,13 +15,14 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/freshdresch/go-data-structures/slotmap"
 )
 
 type connection struct {
-	peer        string
-	idleSeconds int
+	peer string
+	idle time.Duration
 }
 
 func main() {
@@ -31,16 +32,16 @@ func main() {
 
 	// Change an entry in place.
 	if stored, found := connections.Pointer(first); found {
-		stored.idleSeconds = 90
+		stored.idle = 90 * time.Second
 	}
 
 	// Expire what was idle for too long. Delete returns the value, which is needed to close it.
 	for key, stored := range connections.All() {
-		if stored.idleSeconds <= 60 {
+		if stored.idle <= time.Minute {
 			continue
 		}
 		expired, _ := connections.Delete(key)
-		fmt.Println("closed", expired.peer, "after", expired.idleSeconds, "seconds")
+		fmt.Println("closed", expired.peer, "after", expired.idle)
 	}
 
 	// A new entry can take the place of the deleted one. The old key still finds nothing.
@@ -59,7 +60,7 @@ func main() {
 Output:
 
 ```text
-closed 192.0.2.1 after 90 seconds
+closed 192.0.2.1 after 1m30s
 old key found: false
 open 192.0.2.2
 open 192.0.2.3
@@ -70,9 +71,9 @@ entries: 2
 
 Use `slotmap` for objects that many parts of a program refer to and that can disappear at any time, such as connections, sessions, flows, and timers. Each part keeps the key, and a lookup tells it whether the object is still there. The figures are in the [measurements](#measurements).
 
-- **Compared with a Go map with a counter for keys:** `slotmap` was about 3 to 4 times as fast for lookups, 2 to 4 times for an insert right after a delete, and 8 times or more for loops. With 100,000 entries, a lookup took 3.1 ns against 12 ns, and a delete with an insert 14 ns against 52 ns. The lead is smaller if [many deletes come before the inserts](#delete-an-entry-and-insert-another), or if the program can tell the Go map [how many entries to expect](#fill-an-empty-map).
+- **Compared with a Go map with a counter for keys:** lookups were about 3 to 4 times as fast, an insert right after a delete 2 to 4 times, and loops 8 times or more. With 100,000 entries, a lookup took 3.1 ns against 12 ns, a delete with an insert took 14 ns against 52 ns, and a loop took 0.08 ms against 0.87 ms. The lead is smaller if [many deletes come before the inserts](#delete-an-entry-and-insert-another), or if the program can tell the Go map [how many entries to expect](#fill-an-empty-map).
 - **A Go map is better for keys that mean something,** such as an address or a name, because a `slotmap` chooses its own keys. It is also better for many maps with a few entries each. A map with 10 entries of 64 bytes allocates 4.9 KB as a `slotmap`, because it makes room for 64 values at a time, and 2.0 KB as a Go map.
-- **A plain pointer is better when nothing refers to an object after its end.** Following it took 2.3 ns with 100,000 objects and 9.6 ns with 1 million, against 3.1 and 18 ns for a lookup. But a pointer keeps a deleted object alive and gives no sign that the object is gone. The garbage collector also visits every pointer. With 1 million objects and 8 references to each, one collection took 8.9 ms with pointers and 0.5 ms with keys. If each object has a pointer in it, it took 10 and 2.1 ms.
+- **A plain pointer is better when nothing refers to an object after its end.** With 100,000 objects, following it took 2.3 ns, against 3.1 ns for a lookup. With 1 million, it took 9.6 ns against 18 ns. But a pointer keeps a deleted object alive and gives no sign that the object is gone. The garbage collector also visits every pointer. With 1 million objects and 8 references to each, one collection took 8.9 ms with pointers and 0.5 ms with keys. With a pointer in each object, it took 10 ms with pointers and 2.1 ms with keys.
 
 ## What to know
 
@@ -84,9 +85,9 @@ Use `slotmap` for objects that many parts of a program refer to and that can dis
 - Several goroutines can call `Get`, `Pointer`, `Len`, and `All` at once. `Insert`, `Delete`, and `Clear` need exclusive access to the map, also against a loop over `All` until it ends.
 - A goroutine can use a pointer while another one, with that exclusive access, inserts entries or deletes other ones, but not while it calls `Clear`. `Get` and `Delete` copy the value, so they must not run while another goroutine writes it through a pointer.
 - The body of a loop over `All` can insert and delete entries. The loop does not visit an entry that is deleted before the loop reaches it. It may visit an entry that is inserted during the loop, and it always ends. The order is not specified.
-- `Insert`, `Get`, and `Delete` copy the value. Store large values as pointers. On 32-bit platforms, a map with values of more than about 32 MiB does not compile.
-- A map keeps the memory of its largest size for later inserts, and the time of a loop and of `Clear` depends on that size. A deleted value is overwritten, so what it points to can be freed.
-- A place that has held 2³¹ entries is not used again, so a program that inserts and deletes without a pause slowly makes a map larger.
+- A map allocates 64 slots at a time, and each slot has room for one value. `Insert`, `Get`, and `Delete` copy the value. Store large values as pointers. On 32-bit platforms, a map with values of more than about 32 MiB does not compile.
+- A map keeps the memory of its largest size for later inserts, and the time of a loop and of `Clear` depends on that size. `Delete` and `Clear` overwrite the value, so the garbage collector can free what it points to.
+- A map does not use a slot again after 2³¹ entries, so a program that inserts and deletes without a pause slowly makes a map larger.
 - To free all memory of a map, assign `slotmap.Map[V]{}` to it. That needs exclusive access, and no loop over the map may be running. It starts the keys again, so an old key can then find a new entry.
 - A pointer to a value keeps the 64 values around it alive, with everything that they point to, even if the program drops the map.
 - Do not copy a map after first use. `go vet` reports copies.
@@ -94,13 +95,13 @@ Use `slotmap` for objects that many parts of a program refer to and that can dis
 
 ## How it works
 
-The values are in pages of 64 slots, and a page never moves. A key holds the position of a slot and a generation. The generation of a slot goes up with each insert and each delete, so a key finds its value only while the slot has the generation that the key was made with. A lookup reads the page from a slice and then the slot, and hashes nothing.
+The values are in pages of 64 slots, and a page never moves. A key holds the position of a slot and a generation. The generation of a slot goes up with each insert and each delete. A key finds its value only while the slot still has the generation of the key. A lookup reads the page from a slice and then the slot, and hashes nothing.
 
-`Delete` puts the slot on a free list, and `Insert` takes the slot that was freed last. A slot that held 2³¹ entries is not used again, so none of its keys can come back. Each page has a bit for every slot that holds an entry, and `All` visits only those slots.
+`Delete` puts the slot on a free list, and `Insert` takes the slot that was freed last. `Insert` does not use a slot again after 2³¹ entries, so none of its keys can come back. Each page has a bit for every slot that holds an entry, and `All` visits only those slots.
 
 ## Measurements
 
-- Machine: an Apple M3 Pro and Go 1.27.5. Linux is not measured.
+- Machine: an Apple M3 Pro and Go 1.27.5. There are no measurements on Linux.
 - Each figure is the median of 7 rounds, unless its section says otherwise. Other programs ran during them, so treat differences under about 20% as ties.
 - Values are 64 bytes without pointers. The Go map has `uint64` keys from a counter and holds the values themselves, and the Go map of pointers holds a pointer to each value. All three are called through the same interface.
 - Before a lookup, a replacement, or a loop, each store was filled and then had as many random entries deleted and inserted as it holds. Lookups go through the live keys in random order.
@@ -117,7 +118,15 @@ The values are in pages of 64 slots, and a page never moves. A key holds the pos
 
 The processor can work on several of these lookups at once, because none depends on the one before.
 
-With a copy of the whole value, which is then passed to a function, a lookup took 4.8, 6.9, and 29 ns with `Get` of `slotmap`, 18, 38, and 165 ns with the Go map, and 19, 43, and 220 ns with the Go map of pointers. The cause of these large differences is not known, so compare the maps by the table.
+A lookup that copies the whole value, with `Get` for `slotmap`, and then passes the copy to a function:
+
+| Entries | `slotmap` | Go map | Go map of pointers |
+|---|---|---|---|
+| 1,000 | 4.8 ns | 18 ns | 19 ns |
+| 100,000 | 6.9 ns | 38 ns | 43 ns |
+| 1 million | 29 ns | 165 ns | 220 ns |
+
+The cause of these large differences is unknown, so compare the maps by the first table.
 
 ### Delete an entry and insert another
 
@@ -127,19 +136,19 @@ With a copy of the whole value, which is then passed to a function, a lookup too
 | 100,000 | 14 ns | 52 ns | 49 ns |
 | 1 million | 67 ns | 147 ns | 120 ns |
 
-Here, each insert follows a delete and takes its slot, which is still in the processor's cache. In bursts of 100,000 deletes and then 100,000 inserts with 1 million entries, a delete with an insert took 101 ns with `slotmap`, 150 ns with the Go map, and 130 ns with the Go map of pointers. These are the fastest of 25 rounds, because other programs disturbed them.
+Here, each insert follows a delete and takes its slot, which is still in the processor's cache. Another benchmark deletes 100,000 of 1 million entries and then inserts 100,000. There, a delete with an insert took 101 ns with `slotmap`, 150 ns with the Go map, and 130 ns with the Go map of pointers. These are the fastest of 25 rounds, because other programs disturbed them.
 
 ### Fill an empty map
 
-Each figure is the time for one insert. "Sized Go map" was made with room for all entries, and its column gives the fastest of 25 rounds. `slotmap` has no such option.
+Each figure is the time for one insert, in the fastest of 25 rounds. The program made the "sized Go map" with room for all entries. `slotmap` has no such option.
 
 | Entries | `slotmap` | Go map | Sized Go map | Go map of pointers |
 |---|---|---|---|---|
-| 10 | 36 ns | 35 ns | 24 ns | 34 ns |
-| 1,000 | 9.6 ns | 43 ns | 17 ns | 39 ns |
-| 100,000 | 9.2 ns | 35 ns | 17 ns | 41 ns |
+| 10 | 38 ns | 36 ns | 24 ns | 38 ns |
+| 1,000 | 9.6 ns | 45 ns | 17 ns | 42 ns |
+| 100,000 | 9.5 ns | 40 ns | 17 ns | 46 ns |
 
-The longest single insert while filling a map with 1 million entries took 0.06 ms with `slotmap`, 0.13 ms with the Go map, and 0.20 ms with the Go map of pointers. Neither Go map was sized.
+Another benchmark timed the longest single insert while it filled a map with 1 million entries. That insert took 0.06 ms with `slotmap`, 0.13 ms with the Go map, and 0.20 ms with the Go map of pointers. Neither Go map was sized.
 
 ### Loop
 
@@ -183,6 +192,8 @@ The [benchmarks](../benchmark/slotmap) are in the benchmark module, which is a s
 (cd benchmark && go test -run '^$' -bench 'Memory|SlowestInsert' -benchtime 1x -count 7 ./slotmap)
 (cd benchmark && go test -run '^$' -bench Collection -benchtime 10x -count 7 ./slotmap)
 ```
+
+For the figures that are the fastest of 25 rounds, use `-benchtime 20ms -count 25`.
 
 Run the tests from the repository root:
 

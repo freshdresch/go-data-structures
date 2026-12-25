@@ -9,25 +9,25 @@ import (
 	"github.com/freshdresch/go-data-structures/slotmap"
 )
 
-// The handles that insert returns are dropped, so only the store's own memory is counted.
+// BenchmarkMemory drops the keys that insert returns, so it counts only the store's own memory.
 func BenchmarkMemory(b *testing.B) {
 	memorySizes := []int{100_000, 600_000, 800_000, 1_000_000}
 	forEachStore(b, memorySizes, func(b *testing.B, impl implementation, size int) {
 		var perEntry float64
 		for b.Loop() {
-			before := heapBytes()
+			before := collectAndMeasureHeap()
 			entries := impl.newStore()
 			for i := range size {
 				entries.insert(record{id: uint64(i)})
 			}
-			perEntry = float64(heapBytes()-before) / float64(size)
+			perEntry = float64(collectAndMeasureHeap()-before) / float64(size)
 			runtime.KeepAlive(entries)
 		}
 		b.ReportMetric(perEntry, "B/entry")
 	})
 }
 
-func heapBytes() int64 {
+func collectAndMeasureHeap() int64 {
 	runtime.GC()
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
@@ -102,8 +102,7 @@ func referToPointerMapEntries[V any](value V) (entries, references any) {
 	table := make(map[uint64]*V)
 	keys := make([]uint64, 0, collectedSize*referencesToEach)
 	for i := range uint64(collectedSize) {
-		stored := value
-		table[i] = &stored
+		table[i] = new(value)
 		for range referencesToEach {
 			keys = append(keys, i)
 		}
@@ -115,15 +114,15 @@ func referToPointerMapEntries[V any](value V) (entries, references any) {
 func referByPointer[V any](value V) (entries, references any) {
 	pointers := make([]*V, 0, collectedSize*referencesToEach)
 	for range collectedSize {
-		stored := value
+		stored := new(value)
 		for range referencesToEach {
-			pointers = append(pointers, &stored)
+			pointers = append(pointers, stored)
 		}
 	}
 	return nil, pointers
 }
 
-// The metric is the mean over the fills of each fill's longest insert.
+// BenchmarkSlowestInsert reports the mean over the fills of each fill's longest insert.
 func BenchmarkSlowestInsert(b *testing.B) {
 	forEachStore(b, []int{1_000_000}, func(b *testing.B, impl implementation, size int) {
 		var total time.Duration

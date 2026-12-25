@@ -19,8 +19,8 @@
 // # Pointers
 //
 // Values never move, so a pointer from [Map.Pointer] or [Map.All] stays valid until its entry is
-// deleted. After that, it points to a zero value, and later to the value of another entry, so it
-// must not be used. If the program needs the value after the delete, such as to close a
+// deleted. After that, it points to a zero value, and later to the value of another entry, so do
+// not use it. If the program needs the value after the delete, such as to close a
 // connection, take it from the result of [Map.Delete].
 //
 // A goroutine can use a pointer while another one, with the exclusive access that [Map] asks for,
@@ -29,18 +29,18 @@
 //
 // # Memory
 //
-// A Map allocates room for 64 values at a time, also for its first entry, and Insert, Get, and
-// Delete copy the value. Store large values as pointers. Get then returns the stored pointer, so
-// such a Map needs no Pointer. On 32-bit platforms, a Map with values of more than about 32 MiB
-// does not compile.
+// A Map allocates 64 slots at a time, also for its first entry, and each slot has room for one
+// value. Insert, Get, and Delete copy the value. Store large values as pointers. Get then returns
+// the stored pointer, so such a Map needs no Pointer. On 32-bit platforms, a Map with values of
+// more than about 32 MiB does not compile.
 //
-// A Map keeps the memory of its largest size for later inserts. A deleted value is overwritten,
-// so what it points to can be freed. To free all memory of a Map, assign Map[V]{} to it. That
-// needs exclusive access, and no loop over the Map may be running. It starts the keys again, so an
-// old key can then find a new entry.
+// A Map keeps the memory of its largest size for later inserts. Delete and Clear overwrite the
+// value, so the garbage collector can free what it points to. To free all memory of a Map, assign
+// Map[V]{} to it. That needs exclusive access, and no loop over the Map may be running. It starts
+// the keys again, so an old key can then find a new entry.
 //
-// A place that has held 2³¹ entries is not used again, so a program that inserts and deletes
-// without a pause slowly makes a Map larger.
+// A Map does not use a slot again after 2³¹ entries, so a program that inserts and deletes without
+// a pause slowly makes a Map larger.
 //
 // A pointer to a value keeps the 64 values around it alive, with everything that they point to,
 // even if the program drops the Map.
@@ -56,7 +56,9 @@
 //			continue
 //		}
 //		expired, _ := sessions.Delete(key)
-//		_ = expired.connection.Close()
+//		if err := expired.connection.Close(); err != nil {
+//			logger.Warn("close expired session", "err", err)
+//		}
 //	}
 //
 // The time of a loop and of Clear also depends on the largest size that the Map ever had.

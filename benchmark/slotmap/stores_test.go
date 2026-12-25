@@ -15,19 +15,19 @@ type record struct {
 	_  [7]uint64
 }
 
-// handle holds the key of any store, so no store has to allocate or convert to return one.
-type handle struct {
+// storeKey holds the key of any store, so no store has to allocate or convert to return one.
+type storeKey struct {
 	slot   slotmap.Key[record]
 	number uint64
 }
 
 type store interface {
-	insert(value record) handle
+	insert(value record) storeKey
 	// read copies the whole value of a live entry and returns its id.
-	read(key handle) uint64
-	// touch returns the id of a live entry without a copy of the value.
-	touch(key handle) uint64
-	remove(key handle)
+	read(key storeKey) uint64
+	// readID returns the id of a live entry without a copy of the value.
+	readID(key storeKey) uint64
+	remove(key storeKey)
 	// sum adds up the ids of all entries.
 	sum() uint64
 }
@@ -59,21 +59,21 @@ func newSlotStore() store {
 	return &slotStore{}
 }
 
-func (s *slotStore) insert(value record) handle {
-	return handle{slot: s.entries.Insert(value)}
+func (s *slotStore) insert(value record) storeKey {
+	return storeKey{slot: s.entries.Insert(value)}
 }
 
-func (s *slotStore) read(key handle) uint64 {
+func (s *slotStore) read(key storeKey) uint64 {
 	value, _ := s.entries.Get(key.slot)
 	return idOf(value)
 }
 
-func (s *slotStore) touch(key handle) uint64 {
+func (s *slotStore) readID(key storeKey) uint64 {
 	value, _ := s.entries.Pointer(key.slot)
 	return value.id
 }
 
-func (s *slotStore) remove(key handle) {
+func (s *slotStore) remove(key storeKey) {
 	s.entries.Delete(key.slot)
 }
 
@@ -94,21 +94,21 @@ func newMapStore() store {
 	return &mapStore{entries: make(map[uint64]record)}
 }
 
-func (s *mapStore) insert(value record) handle {
+func (s *mapStore) insert(value record) storeKey {
 	s.last++
 	s.entries[s.last] = value
-	return handle{number: s.last}
+	return storeKey{number: s.last}
 }
 
-func (s *mapStore) read(key handle) uint64 {
+func (s *mapStore) read(key storeKey) uint64 {
 	return idOf(s.entries[key.number])
 }
 
-func (s *mapStore) touch(key handle) uint64 {
+func (s *mapStore) readID(key storeKey) uint64 {
 	return s.entries[key.number].id
 }
 
-func (s *mapStore) remove(key handle) {
+func (s *mapStore) remove(key storeKey) {
 	delete(s.entries, key.number)
 }
 
@@ -129,21 +129,21 @@ func newPointerMapStore() store {
 	return &pointerMapStore{entries: make(map[uint64]*record)}
 }
 
-func (s *pointerMapStore) insert(value record) handle {
+func (s *pointerMapStore) insert(value record) storeKey {
 	s.last++
 	s.entries[s.last] = &value
-	return handle{number: s.last}
+	return storeKey{number: s.last}
 }
 
-func (s *pointerMapStore) read(key handle) uint64 {
+func (s *pointerMapStore) read(key storeKey) uint64 {
 	return idOf(*s.entries[key.number])
 }
 
-func (s *pointerMapStore) touch(key handle) uint64 {
+func (s *pointerMapStore) readID(key storeKey) uint64 {
 	return s.entries[key.number].id
 }
 
-func (s *pointerMapStore) remove(key handle) {
+func (s *pointerMapStore) remove(key storeKey) {
 	delete(s.entries, key.number)
 }
 
@@ -159,11 +159,11 @@ func newRandom() *rand.Rand {
 	return rand.New(rand.NewPCG(1, 2))
 }
 
-// fill inserts size entries, replaces random ones size times, and returns the handles of the live
+// fill inserts size entries, replaces random ones size times, and returns the keys of the live
 // entries in random order.
-func fill(entries store, size int) []handle {
+func fill(entries store, size int) []storeKey {
 	random := newRandom()
-	live := make([]handle, size)
+	live := make([]storeKey, size)
 	for i := range live {
 		live[i] = entries.insert(record{id: uint64(i)})
 	}
@@ -186,11 +186,11 @@ func TestStoresAgree(t *testing.T) {
 		stores[i] = impl.newStore()
 	}
 
-	var live [][]handle // one handle for each store
+	var live [][]storeKey // one key for each store
 	for step := range 5000 {
 		shouldInsert := len(live) == 0 || len(live) < maxSize && random.IntN(3) > 0
 		if shouldInsert {
-			keys := make([]handle, len(stores))
+			keys := make([]storeKey, len(stores))
 			for i, entries := range stores {
 				keys[i] = entries.insert(record{id: uint64(step)})
 			}
@@ -211,7 +211,7 @@ func TestStoresAgree(t *testing.T) {
 		for i, entries := range stores[1:] {
 			name := implementations[i+1].name
 			require.Equal(t, stores[0].read(picked[0]), entries.read(picked[i+1]), name)
-			require.Equal(t, stores[0].touch(picked[0]), entries.touch(picked[i+1]), name)
+			require.Equal(t, stores[0].readID(picked[0]), entries.readID(picked[i+1]), name)
 			require.Equal(t, stores[0].sum(), entries.sum(), name)
 		}
 	}

@@ -131,37 +131,43 @@ func (m *modeled) step(t *testing.T, depth int) {
 	}
 }
 
-// runSteps does what data describes. With nearEnd, it starts with free slots that can hold one to
-// three more entries each.
-func runSteps(t *testing.T, data []byte, nearEnd bool) *modeled {
+type startState int
+
+const (
+	empty   startState = iota
+	nearEnd            // the first slots are free and can hold one to three more entries each
+)
+
+// runSteps does what data describes.
+func runSteps(t *testing.T, data []byte, start startState) *modeled {
 	t.Helper()
-	created := &modeled{live: make(map[Key[int]]entry), isIssued: make(map[Key[int]]bool)}
-	if nearEnd {
+	model := &modeled{live: make(map[Key[int]]entry), isIssued: make(map[Key[int]]bool)}
+	if start == nearEnd {
 		for range 2 * pageSize {
-			created.insert(t)
+			model.insert(t)
 		}
-		created.entries.Clear()
-		clear(created.live)
+		model.entries.Clear()
+		clear(model.live)
 		for i := range uint32(2 * pageSize) {
-			created.entries.pages[i/pageSize].slots[i%pageSize].generation = -(2 * (1 + i%3))
+			model.entries.pages[i/pageSize].slots[i%pageSize].generation = -(2 * (1 + i%3))
 		}
 	}
 
-	created.steps = data
-	for len(created.steps) >= stepBytes {
-		created.step(t, 0)
+	model.steps = data
+	for len(model.steps) >= stepBytes {
+		model.step(t, 0)
 	}
-	created.loop(t, noLimit, 0)
-	for _, key := range created.issued {
-		require.True(t, created.matches(key), "%v", key)
+	model.loop(t, noLimit, 0)
+	for _, key := range model.issued {
+		require.True(t, model.matches(key), "%v", key)
 	}
 
 	liveBits := 0
-	for _, current := range created.entries.pages {
+	for _, current := range model.entries.pages {
 		liveBits += bits.OnesCount64(current.live)
 	}
-	require.Equal(t, len(created.live), liveBits, "bits of deleted entries make loops slow")
-	return created
+	require.Equal(t, len(model.live), liveBits, "bits of deleted entries make loops slow")
+	return model
 }
 
 func randomSteps(seed uint64) []byte {
@@ -182,9 +188,9 @@ func randomSteps(seed uint64) []byte {
 func TestMapMatchesModel(t *testing.T) {
 	for seed := range uint64(3) {
 		data := randomSteps(seed)
-		runSteps(t, data, false)
-		aged := runSteps(t, data, true)
-		require.Zero(t, aged.entries.pages[0].slots[0].generation, "slot was not retired")
+		runSteps(t, data, empty)
+		aged := runSteps(t, data, nearEnd)
+		require.Zero(t, aged.entries.pages[0].slots[0].generation, "the steps no longer use up a slot")
 	}
 }
 
@@ -193,8 +199,8 @@ func FuzzMap(f *testing.F) {
 	f.Add(randomSteps(0)[:100*stepBytes])
 	f.Fuzz(func(t *testing.T, data []byte) {
 		data = data[:min(len(data), 200*stepBytes)]
-		runSteps(t, data, false)
-		runSteps(t, data, true)
+		runSteps(t, data, empty)
+		runSteps(t, data, nearEnd)
 	})
 }
 

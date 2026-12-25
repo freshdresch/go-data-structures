@@ -23,19 +23,23 @@
 // must not be used. If the program needs the value after the delete, such as to close a
 // connection, take it from the result of [Map.Delete].
 //
-// While one goroutine uses a pointer, others can insert entries and delete other ones, but they
-// must not call [Map.Clear]. [Map.Get] and Delete copy the value, so they must not run while
-// another goroutine writes that value through a pointer.
+// A goroutine can use a pointer while another one, with the exclusive access that [Map] asks for,
+// inserts entries or deletes other ones, but not while it calls [Map.Clear]. [Map.Get] and Delete
+// copy the value, so they must not run while another goroutine writes it through a pointer.
 //
 // # Memory
 //
 // A Map allocates room for 64 values at a time, also for its first entry, and Insert, Get, and
-// Delete copy the value. Store large values as pointers. On 32-bit platforms, a Map with values
-// of more than about 32 MiB does not compile.
+// Delete copy the value. Store large values as pointers. Get then returns the stored pointer, so
+// such a Map needs no Pointer. On 32-bit platforms, a Map with values of more than about 32 MiB
+// does not compile.
 //
 // A Map keeps the memory of its largest size for later inserts. A deleted value is overwritten,
 // so what it points to can be freed. To free all memory of a Map, assign Map[V]{} to it, but not
 // while a loop over it runs. This starts the keys again, so an old key can then find a new entry.
+//
+// The place of an entry is given up after it held 2³¹ of them, so a program that inserts and
+// deletes without a pause slowly makes a Map larger.
 //
 // A pointer to a value keeps the 64 values around it alive, with everything that they point to,
 // even if the program drops the Map.
@@ -51,7 +55,7 @@
 //			continue
 //		}
 //		expired, _ := sessions.Delete(key)
-//		expired.connection.Close()
+//		_ = expired.connection.Close()
 //	}
 //
 // The time of a loop and of Clear also depends on the largest size that the Map ever had.

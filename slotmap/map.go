@@ -13,7 +13,7 @@ const (
 )
 
 // Key identifies an entry of a [Map] with values of type V. The zero Key identifies none. Keys can
-// be compared with == and used as keys of a Go map.
+// be compared with == and used as keys of a Go map. They have no JSON form.
 type Key[V any] struct {
 	_          [0]*V // keeps a Key[A] from being converted to a Key[B]
 	position   uint32
@@ -71,22 +71,22 @@ func (m *Map[V]) find(key Key[V]) *slot[V] {
 		return nil
 	}
 
-	found := &m.pages[pageIndex].slots[key.position%pageSize]
-	if found.generation != key.generation {
+	holder := &m.pages[pageIndex].slots[key.position%pageSize]
+	if holder.generation != key.generation {
 		return nil
 	}
-	return found
+	return holder
 }
 
 // Insert adds an entry with the value and returns its key. It panics if the map needs more than
 // 2³² − 64 slots.
 func (m *Map[V]) Insert(value V) Key[V] {
 	position := m.takeSlot()
-	target := &m.pages[position/pageSize]
-	taken := &target.slots[position%pageSize]
+	home := &m.pages[position/pageSize]
+	taken := &home.slots[position%pageSize]
 	taken.value = value
 	taken.generation++
-	target.live |= liveBit(position)
+	home.live |= liveBit(position)
 	m.length++
 	return Key[V]{position: position, generation: taken.generation}
 }

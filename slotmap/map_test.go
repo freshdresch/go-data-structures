@@ -37,6 +37,19 @@ func TestLoopEndsWhileBodyInserts(t *testing.T) {
 	}
 }
 
+func TestIteratorReadsMapInEachLoop(t *testing.T) {
+	var entries slotmap.Map[int]
+	all := entries.All()
+	for want := range 3 {
+		visited := 0
+		for range all {
+			visited++
+		}
+		assert.Equal(t, want, visited)
+		entries.Insert(0)
+	}
+}
+
 func TestDeletedValuesCanBeFreed(t *testing.T) {
 	var entries slotmap.Map[*[64]int]
 	insert := func() (slotmap.Key[*[64]int], weak.Pointer[[64]int]) {
@@ -59,7 +72,7 @@ func TestDeletedValuesCanBeFreed(t *testing.T) {
 
 func TestLookupsReuseAndLoopsDoNotAllocate(t *testing.T) {
 	if testing.CoverMode() == "atomic" {
-		t.Skip("with -race, atomic coverage counters keep the compiler from inlining the iterators")
+		t.Skip("atomic coverage together with -race keeps the iterators from being inlined")
 	}
 
 	var entries slotmap.Map[int]
@@ -108,8 +121,23 @@ func TestConcurrentLookupsAndLoops(t *testing.T) {
 		})
 	}
 	users.Wait()
+
+	// Only pointers can be used while another goroutine changes the map.
+	for _, key := range owned {
+		counter, _ := entries.Pointer(key)
+		users.Go(func() {
+			for range rounds {
+				*counter++
+			}
+		})
+	}
+	for range rounds {
+		entries.Delete(entries.Insert(0))
+		entries.Insert(0)
+	}
+	users.Wait()
 	for _, key := range owned {
 		value, _ := entries.Get(key)
-		assert.Equal(t, rounds, value)
+		assert.Equal(t, 2*rounds, value)
 	}
 }

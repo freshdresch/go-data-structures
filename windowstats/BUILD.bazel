@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "windowstats",
+    srcs = [
+        "counter.go",
+        "doc.go",
+        "histogram.go",
+        "window.go",
+    ],
+    importpath = "github.com/freshdresch/go-data-structures/windowstats",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "windowstats_test",
+    srcs = [
+        "cells_internal_test.go",
+        "example_test.go",
+        "model_test.go",
+        "windowstats_test.go",
+    ],
+    embed = [":windowstats"],
+    deps = [
+        "@com_github_stretchr_testify//assert:assert",
+        "@com_github_stretchr_testify//require:require",
+    ],
+    visibility = ["//:__subpackages__"],
+)

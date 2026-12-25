@@ -70,7 +70,7 @@ entries: 2
 
 Use `slotmap` for objects that many parts of a program refer to and that can disappear at any time, such as connections, sessions, flows, and timers. Each part keeps the key, and a lookup tells it whether the object is still there. The figures are in the [measurements](#measurements).
 
-- **Compared with a Go map with a counter for keys:** `slotmap` was about 3 to 4 times as fast for lookups and for replacing entries, and about 8 times or more for loops. With 100,000 entries, a lookup took 3.1 ns against 12 ns, and a delete with an insert 14 ns against 52 ns.
+- **Compared with a Go map with a counter for keys:** `slotmap` was about 3 to 4 times as fast for lookups, 2 to 4 times for replacing entries, and 8 times or more for loops. With 100,000 entries, a lookup took 3.1 ns against 12 ns, and a delete with an insert 14 ns against 52 ns.
 - **A Go map is better for keys that mean something,** such as an address or a name, because a `slotmap` chooses its own keys. It is also better for many maps with a few entries each. A map with 10 entries of 64 bytes allocates 4.9 KB as a `slotmap`, because it makes room for 64 values at a time, and 2.0 KB as a Go map.
 - **A plain pointer is better when nothing refers to an object after its end.** Following it took 2.3 ns with 100,000 objects and 9.6 ns with 1 million, against 3.1 and 18 ns for a lookup. But a pointer keeps a deleted object alive and gives no sign that the object is gone. The garbage collector also visits every pointer. With 1 million objects and 8 references to each, one collection took 8.9 ms with pointers and 0.5 ms with keys.
 

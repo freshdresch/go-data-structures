@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	recordInterval  = 10 * time.Microsecond
 	valuesInWindow  = 600_000
 	sliceLength     = window / recordSlices
 	valuesPerSlice  = valuesInWindow / recordSlices
@@ -28,15 +27,24 @@ func fillWindow(filled store, start time.Time) time.Time {
 	return now
 }
 
+// BenchmarkClock is what a caller without a time at hand needs in addition.
+func BenchmarkClock(b *testing.B) {
+	for b.Loop() {
+		_ = time.Now()
+	}
+}
+
+// BenchmarkRecord starts with a full window, so that no store still grows.
 func BenchmarkRecord(b *testing.B) {
 	for _, impl := range implementations {
 		b.Run("impl="+impl.name, func(b *testing.B) {
 			b.ReportAllocs()
-			now := alignedNow()
-			recorded := impl.newStore(b, now, recordSlices)
-			next := 0
+			start := alignedNow()
+			recorded := impl.newStore(b, start, recordSlices)
+			now := fillWindow(recorded, start)
+			next := valuesInWindow
 			for b.Loop() {
-				now = now.Add(recordInterval)
+				now = now.Add(valueSeparation)
 				recorded.record(now, latencyAt(next))
 				next++
 			}
@@ -44,8 +52,8 @@ func BenchmarkRecord(b *testing.B) {
 	}
 }
 
-// BenchmarkRecordShared records from GOMAXPROCS goroutines into one store. Every row reads the
-// clock once for each value, before any lock.
+// BenchmarkRecordShared records from GOMAXPROCS goroutines into one store. A row reads the clock
+// before any lock if its store takes the time.
 func BenchmarkRecordShared(b *testing.B) {
 	for _, impl := range implementations {
 		b.Run("impl="+impl.name, func(b *testing.B) {
@@ -57,8 +65,12 @@ func BenchmarkRecordShared(b *testing.B) {
 			b.ResetTimer()
 			b.RunParallel(func(pb *testing.PB) {
 				next := rand.IntN(latencyCount)
+				var now time.Time
 				for pb.Next() {
-					shared.record(time.Now(), latencyAt(next))
+					if impl.takesTime {
+						now = time.Now()
+					}
+					shared.record(now, latencyAt(next))
 					next++
 				}
 			})
@@ -168,7 +180,7 @@ func BenchmarkCounter(b *testing.B) {
 		now := alignedNow()
 		counter := windowstats.NewCounter[uint64](now, sliceLength, recordSlices)
 		for b.Loop() {
-			now = now.Add(recordInterval)
+			now = now.Add(valueSeparation)
 			counter.Add(now, 1500)
 		}
 	})

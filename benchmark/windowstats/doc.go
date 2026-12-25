@@ -6,7 +6,7 @@
 // in the window, expired is the number of slices that have left the window since the last value,
 // moved says how far a value moves the window, and op is the method of a counter.
 //
-// The summaries of VictoriaMetrics and Prometheus read the clock themselves. They ignore the times
-// that the benchmarks pass, so their window moves with the real time, and they have no number of
-// slices to choose.
+// The summaries of VictoriaMetrics and Prometheus ignore the times that the benchmarks pass, so
+// their window moves with the real time. Prometheus reads the clock for each value, and
+// VictoriaMetrics moves its window from a goroutine. They have no number of slices to choose.
 package windowstats

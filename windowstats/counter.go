@@ -3,7 +3,7 @@ package windowstats
 import "time"
 
 // Counter keeps the sum of the amounts in a window of time. Create it with [NewCounter], and do not
-// copy it. The methods of a zero Counter panic.
+// copy it. Every method panics if now is the zero time or if the Counter is a zero value.
 //
 // Several goroutines can call Sum, Rate, and Span at once. Add needs exclusive access.
 type Counter[V ~int64 | ~uint64] struct {

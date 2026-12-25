@@ -56,6 +56,7 @@ type store interface {
 type implementation struct {
 	name      string
 	sliced    bool      // the caller chooses the number of slices
+	takesTime bool      // recording needs the time from the caller
 	locks     bool      // several goroutines can record without a lock of their own
 	quantiles []float64 // those of the compared quantiles that the store can answer
 	newStore  func(tb testing.TB, start time.Time, sliceCount int) store
@@ -67,24 +68,28 @@ var implementations = []implementation{
 	{
 		name:      "windowstats",
 		sliced:    true,
+		takesTime: true,
 		quantiles: comparedQuantiles,
 		newStore:  newWindowStore,
 	},
 	{
 		name:      "hdr1digit",
 		sliced:    true,
+		takesTime: true,
 		quantiles: comparedQuantiles,
 		newStore:  newHDRStore(1),
 	},
 	{
 		name:      "hdr2digits",
 		sliced:    true,
+		takesTime: true,
 		quantiles: comparedQuantiles,
 		newStore:  newHDRStore(2),
 	},
 	{
 		name:      "rolling",
 		sliced:    true,
+		takesTime: true,
 		quantiles: comparedQuantiles,
 		newStore:  newRollingStore,
 	},
@@ -132,9 +137,10 @@ type hdrStore struct {
 
 func newHDRStore(digits int) func(testing.TB, time.Time, int) store {
 	return func(_ testing.TB, start time.Time, sliceCount int) store {
+		const lowest, highest = int64(time.Microsecond), int64(time.Hour)
 		sliceLength := window / time.Duration(sliceCount)
 		return &hdrStore{
-			histogram:   hdrhistogram.NewWindowed(sliceCount, 1, int64(time.Hour), digits),
+			histogram:   hdrhistogram.NewWindowed(sliceCount, lowest, highest, digits),
 			start:       start,
 			sliceLength: sliceLength,
 			sliceEnd:    sliceLength,
@@ -162,12 +168,15 @@ func (s *hdrStore) quantile(now time.Time, quantile float64) time.Duration {
 
 type rollingStore struct {
 	policy *rolling.TimePolicy[float64]
+	// The library's reductions keep their buffer for the next call.
+	percentiles map[float64]rolling.Reduction[float64]
 }
 
 func newRollingStore(_ testing.TB, _ time.Time, sliceCount int) store {
 	sliceLength := window / time.Duration(sliceCount)
 	return &rollingStore{
-		policy: rolling.NewTimePolicy(rolling.NewWindow[float64](sliceCount), sliceLength),
+		policy:      rolling.NewTimePolicy(rolling.NewWindow[float64](sliceCount), sliceLength),
+		percentiles: make(map[float64]rolling.Reduction[float64]),
 	}
 }
 
@@ -176,7 +185,11 @@ func (s *rollingStore) record(now time.Time, latency time.Duration) {
 }
 
 func (s *rollingStore) quantile(now time.Time, quantile float64) time.Duration {
-	percentile := rolling.Percentile[float64](quantile * 100)
+	percentile, ok := s.percentiles[quantile]
+	if !ok {
+		percentile = rolling.Percentile[float64](quantile * 100)
+		s.percentiles[quantile] = percentile
+	}
 	return time.Duration(s.policy.ReduceWithTimestamp(context.Background(), percentile, now))
 }
 

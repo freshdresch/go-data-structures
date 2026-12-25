@@ -24,7 +24,8 @@ type histogramSlice struct {
 }
 
 // Histogram keeps the distribution of the values in a window of time. Create it with
-// [NewHistogram], and do not copy it. The methods of a zero Histogram panic.
+// [NewHistogram], and do not copy it. Every method panics if now is the zero time or if the
+// Histogram is a zero value.
 //
 // Several goroutines can call Quantile, Count, CountRate, Sum, and Span at once. Record needs
 // exclusive access.
@@ -42,8 +43,8 @@ type Histogram[V ~int64 | ~uint64] struct {
 // NewHistogram returns a histogram whose window is sliceCount × sliceLength long, such as a minute
 // for 60 slices of a second. The slices are counted from start, the time when recording begins.
 //
-// It panics if start is the zero time, if sliceLength or sliceCount is not positive, or if the
-// length of the window does not fit into a [time.Duration].
+// It panics if start is the zero time or earlier, if sliceLength or sliceCount is not positive, or
+// if the length of the window does not fit into a [time.Duration].
 func NewHistogram[V ~int64 | ~uint64](
 	start time.Time,
 	sliceLength time.Duration,
@@ -111,12 +112,13 @@ func (h *Histogram[V]) Quantile(now time.Time, quantile float64) (value V, ok bo
 		return V(largest), true
 	}
 
-	totals := &h.totals
-	if expired > 0 {
-		totals = new([groupCount]group) // stays on the stack
-		h.addTotalsWithout(expired, totals)
+	var groupIndex, cell int
+	if expired == 0 {
+		groupIndex, cell = findRank(&h.totals, rank)
+	} else {
+		groupIndex, cell = h.findRankWithout(expired, rank)
 	}
-	middle := cellMiddle(findRank(totals, rank))
+	middle := cellMiddle(groupIndex, cell)
 	return V(min(max(middle, smallest), largest)), true
 }
 
@@ -189,19 +191,24 @@ func (h *Histogram[V]) extremesWithout(expired int) (smallest, largest uint64) {
 	return smallest, largest
 }
 
-// addTotalsWithout does for the counts of all cells what withoutExpired does for one number. It
-// needs result to be zero.
-func (h *Histogram[V]) addTotalsWithout(expired int, result *[groupCount]group) {
+// findRankWithout does for the counts of all cells what withoutExpired does for one number, and
+// finds the rank in the result.
+//
+//go:noinline // Quantile would otherwise need 15 KB of stack for every call.
+func (h *Histogram[V]) findRankWithout(expired int, rank uint64) (groupIndex, cell int) {
+	var totals [groupCount]group
 	if h.window.expiredAreFewer(expired) {
-		*result = h.totals
+		totals = h.totals
 		for index := range expired {
-			h.sliceFromOldest(index).subtractFrom(result)
+			h.sliceFromOldest(index).subtractFrom(&totals)
 		}
-		return
+		return findRank(&totals, rank)
 	}
+
 	for index := expired; index < len(h.slices); index++ {
-		h.sliceFromOldest(index).addTo(result)
+		h.sliceFromOldest(index).addTo(&totals)
 	}
+	return findRank(&totals, rank)
 }
 
 // findRank returns the cell of the value at rank, which must not be larger than the sum of totals.

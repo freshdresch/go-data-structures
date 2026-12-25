@@ -178,7 +178,8 @@ func TestConstructorsRejectWindow(t *testing.T) {
 		sliceCount  int
 		want        string
 	}{
-		{"zero start", time.Time{}, time.Second, 1, "start must not be the zero time"},
+		{"zero start", time.Time{}, time.Second, 1, "start must be after the zero time"},
+		{"earlier start", time.Time{}.Add(-1), time.Second, 1, "start must be after the zero time"},
 		{"zero length", start, 0, 1, "slice length must be positive"},
 		{"negative length", start, -1, 1, "slice length must be positive"},
 		{"zero count", start, time.Second, 0, "slice count must be positive"},

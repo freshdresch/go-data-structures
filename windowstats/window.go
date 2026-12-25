@@ -26,8 +26,8 @@ type window struct {
 }
 
 func newWindow(start time.Time, sliceLength time.Duration, sliceCount int) window {
-	if start.IsZero() {
-		panic("windowstats: start must not be the zero time")
+	if !start.After(time.Time{}) {
+		panic("windowstats: start must be after the zero time")
 	}
 	if sliceLength <= 0 {
 		panic("windowstats: slice length must be positive")
